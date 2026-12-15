@@ -1,0 +1,30 @@
+{
+  "name": "parley",
+  "private": true,
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": "^12.20.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:web": "pnpm --filter @parley/web dev",
+    "dev:api": "pnpm --filter @parley/api dev",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "db:up": "docker compose up -d --wait postgres",
+    "db:down": "docker compose down",
+    "db:generate": "pnpm --filter @parley/api db:generate",
+    "db:migrate": "pnpm --filter @parley/api db:migrate"
+  },
+  "devDependencies": {
+    "eslint": "10.8.0",
+    "typescript-eslint": "8.65.0",
+    "typescript": "5.9.3",
+    "prettier": "^3.6.2",
+    "vitest": "4.1.10"
+  }
+}

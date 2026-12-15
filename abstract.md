@@ -1,0 +1,10 @@
+    				Abstract
+
+Parley: A Real-Time Collaborative Technical Design and Troubleshooting Workspace
+Technical problem-solving frequently involves multiple people examining a shared diagram, identifying issues, proposing changes, and agreeing on a solution. In computer networking, participants may need to investigate connectivity problems using a network topology. In system design, developers may need to evaluate architectural alternatives, discuss component dependencies, and review proposed changes. Although existing diagramming and communication tools support drawing and discussion, these activities may be spread across separate workspaces, making it difficult to associate feedback with specific diagram elements and preserve the reasoning behind design decisions.
+Parley is a web-based collaborative workspace designed to support the creation, review, and discussion of technical diagrams in real time. The application uses WebSockets to synchronize diagram changes and participant activity across connected users. It provides a common diagram editor with nodes, connectors, labels, and shapes, along with contextual comments, revision comparison, and decision notes. Participants can collaboratively develop a network topology or software architecture, discuss proposed changes, resolve feedback, and save the resulting design with its associated explanations.
+The proposed system aims to reduce the friction involved in remote technical collaboration by bringing diagram editing, structured feedback, and design review into a single workspace. Its initial scope focuses on networking and system architecture scenarios, while its generic diagram model allows the same collaboration engine to support other technical design tasks. The project will evaluate synchronization correctness, consistency of saved revisions, and usability during collaborative design exercises.
+Project Development Specification:
+Frontend: React, Typescript, Vite
+Backend: Node.js, Fastify, Typescript
+Database: PostgreSQL

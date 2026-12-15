@@ -1,0 +1,68 @@
+# Interaction specifications
+
+These behaviours implement the approved [requirements](../product/requirements.md); they are not implemented in Session 0. Technical acceptance is governed by [API contracts](../architecture/api-contracts.md) and [realtime protocol](../architecture/realtime-protocol.md).
+
+## Authentication and navigation
+
+Registration and login validate required fields before submission, then display server validation without discarding user input. Pending submission disables duplicate submits and changes the action label. Never reveal whether a login email exists. Logout waits for session invalidation, clears local protected state and returns to login; failure remains visible with retry. Workspace/diagram creation keeps its dialog open on failure and navigates only after successful creation.
+
+Share opens a dialog containing the diagram link, current workspace members and an explanation that only members can open the link. Copy link confirms clipboard success or offers selectable text if unavailable. Only the owner sees Add existing user by email. Members see the owner-contact explanation. No public access toggle or permission hierarchy is shown.
+
+## Editor controls
+
+| Control          | Planned behaviour                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Breadcrumb       | Return to the workspace; warn if acknowledged save is still pending and explain that pending edits may be lost                                                                  |
+| Diagram title    | Display current name; rename through an explicit validated edit action when diagram management is implemented                                                                   |
+| Save status      | Display server-confirmed state, not a decorative Save button; edits persist automatically                                                                                       |
+| Collaborators    | Initials/name list and online count; reveal names on focus/click; no follow-presenter action                                                                                    |
+| Select           | Select a node/edge; background click clears selection; Escape cancels a tool or pending connection                                                                              |
+| Components       | Open palette: router, switch, firewall, server, database, API service; choose then click canvas to place, or use Add at centre for a keyboard path                              |
+| Shapes           | Rectangle and ellipse options; choose and place like a node                                                                                                                     |
+| Text             | Place a text node and focus its label field in Properties                                                                                                                       |
+| Connect          | Select source then target node; alternatively drag between handles; reject invalid endpoints with an explanation; Properties offers source/target choices for keyboard creation |
+| Properties       | Edit label and the small supported style set; apply validated changes on explicit Apply, retaining unsent input on failure; type is established on creation                     |
+| Delete element   | Delete selected node/edge via Properties or Delete key outside text inputs; confirm node deletion with connected-edge count and preserved-comment explanation                   |
+| Zoom − / +       | Adjust viewport around its centre; display actual percentage                                                                                                                    |
+| Fit view         | Fit current document elements; no-op with explanatory disabled state for an empty document                                                                                      |
+| Revisions        | Open named snapshot list, create snapshot, read-only retrieval or basic comparison                                                                                              |
+| Connection state | Text indicator; disconnected state offers Retry; no unsupported connection settings                                                                                             |
+
+Node movement is fluid locally; completed drags submit a durable operation. Pointer movement may inform ephemeral presence but must not create database writes on every frame. Nodes/edges retain stable identifiers through edits. Deleting a node also removes its connected edges atomically; affected discussions remain accessible with deleted/unavailable anchor labels. Do not offer undo/redo unless a later session explicitly authorises and defines it.
+
+Only acknowledged mutations are Saved. While operations are pending, show Saving…; a rejection shows Not saved and the relevant reason. Concurrent remote changes update the canvas without resetting the local viewport. A remote change to the element currently being edited should show an inline notice and refresh the committed value; retain the user's unsent text as a draft until they Apply or discard it. Last accepted property writes follow the server contract; no suggestion of edit locks.
+
+## Contextual review
+
+- **Comments:** select a node or edge, open Comments and choose New thread. Show anchor label/type, author and timestamp. Posting preserves the draft until acknowledgement. Replies append to the thread. Resolve moves it into the resolved filter with a clear badge. Reopening is not required; do not show the action unless authorised. Clicking a live anchor selects/focuses it without changing its ID. Deleted anchors show the last known label and “Element deleted”; their thread remains readable and replyable.
+- **Revisions:** Save named revision opens a required-name dialog and waits for pending document operations to settle. The server snapshot/version is authoritative. On success show the saved name and version. Retrieval is visibly read-only, with editing/palette actions absent or disabled and explained. Compare requires two revisions from this diagram; show counts and added/removed/modified element lists. A modified element row lists changed supported fields; ordering-only differences do not count as edits. No restore, branch or advanced visual-diff controls.
+- **Decision notes:** Decisions tab lists title, author, time and optional revision reference. Add decision requires title and explanation; revision defaults to none. Submitted records remain visible after reload. Selecting a revision reference opens its read-only view. Formal approval, voting, assigned actions and decision lifecycle controls are absent.
+
+## Loading and failure states
+
+| State                 | Required visible behaviour                                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Initial load          | Layout-sized placeholders and a loading label; editing unavailable until authoritative document arrives                       |
+| Empty document        | Quiet instruction to add a component, shape or text; palette remains available                                                |
+| Request failure       | Inline actionable message with Retry; preserve forms and drafts where safe                                                    |
+| Access denied         | Explain missing workspace access and offer dashboard navigation; reveal no diagram content                                    |
+| Session expired       | Explain sign-in is required; stop mutations and route to login without claiming pending changes were saved                    |
+| Connecting            | Connection text, loading state and no editing until room/document ready                                                       |
+| Disconnected          | Persistent banner: editing paused; show count of unacknowledged changes and retain them in memory only                        |
+| Reconnecting          | Retry/backoff indication; fetch authoritative state and reconcile acknowledged/duplicate operations before enabling editing   |
+| Invalid operation     | Revert rejected optimistic change to authoritative data; explain affected element and allow a fresh deliberate edit           |
+| Database save failure | Not saved state; keep authoritative last-saved state and pending draft distinction; never broadcast a successful durable save |
+
+Offline editing and durable offline queues are outside scope. Do not silently drop unacknowledged operations or replay them as new IDs; follow the protocol's deduplication and resynchronization rules. A rejected operation may require the user to reapply their intent after refresh.
+
+## Keyboard and accessibility
+
+Use native form semantics, labels and headings. Tab order follows top navigation → toolbar → canvas → inspector → status controls; provide a Skip to canvas/inspector mechanism. Enter/Space activates controls. Escape cancels transient tools/dialogs and returns focus. Delete is disabled as a shortcut while an input, textarea or editable field owns focus. Accessible primitives must handle dialog focus and keyboard tabs/menus. Keep visible focus, readable status text and reduced motion. Basic keyboard canvas access and form-based edits belong to UI quality; an advanced alternative workspace representation remains future scope.
+
+## Owner-assisted verification
+
+Agents must not open/control browsers, run browser automation, install browser binaries, capture screenshots or claim visual inspection. Only review screenshots supplied by the owner. For each implemented session, supply a bounded manual checklist with its actual commands, routes, data and expected results; do not ask the owner to test future screens.
+
+For Session 0 only: run `pnpm install`, then `pnpm dev`; open the frontend address printed by Vite (normally `http://127.0.0.1:5173/`). No accounts or sample data are required. Confirm the branded setup placeholder is readable and does not imply that product features are available. Supply one screenshot of that page at approximately 1280×800 if visual review is requested. The final session report must use the actual verified commands and port.
+
+Later assignments should request only relevant evidence: authentication form validation, dashboard empty/populated state, or the particular editor/review panel changed. Collaboration acceptance belongs to the owner using two independent browser profiles/accounts; agents can additionally run programmatic WebSocket tests. A visual fix stays `IMPLEMENTED_AWAITING_USER_VERIFICATION` until the owner confirms the updated interface.

@@ -1,0 +1,29 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+*.log
+.agents/
+AGENTS.md
+
+# Local credentials and tool configuration
+/.aws/
+/.codex/
+.npmrc
+
+# Local caches and debug output
+.pnpm-store/
+.vite/
+.eslintcache
+*.heapsnapshot
+*.cpuprofile
+
+# Editor and OS files
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,22 @@
+# backend architecture
+
+Separate app construction from listening so tests can use inject. Routes validate and authenticate, services enforce membership and coordinate writes, and repositories run scoped SQL. Redact cookie headers, database URLs and passwords from logs. Validate environment at startup.
+
+S1 modules in `apps/api/src/`:
+
+- `config.ts` validates `API_HOST`, `API_PORT`, `DATABASE_URL` and `APP_ORIGIN`, and derives cookie security from the origin protocol.
+- `db/schema.ts`, `db/client.ts`, `db/migrate.ts` own the Drizzle schema, pool lifecycle (`close()` on shutdown), and explicit migration execution.
+- `auth/validation.ts` validates auth request bodies; `auth/password.ts` implements salted scrypt hashing and verification; `auth/tokens.ts` generates tokens and SHA-256 hashes.
+- `auth/service.ts` owns user registration, credential verification, session creation/lookup/deletion and session expiry.
+- `auth/cookies.ts` owns session cookie attributes; `auth/guards.ts` exports the exact-origin/JSON guard and reusable `createRequireAuth`; `auth/rate-limit.ts` limits auth endpoints.
+- `auth/routes.ts` registers `/api/auth/*`; `app.ts` builds Fastify with cookie parsing, sanitized error/not-found handlers and the public health route; `server.ts` loads validated config, listens and closes the HTTP server and pool on SIGINT/SIGTERM.
+- `errors.ts` defines the `{error:{code,message,fieldErrors?}}` envelope.
+
+S2A modules in `apps/api/src/`:
+
+- `access/resource-access.ts` exports reusable `findWorkspaceAccess` and `findDiagramAccess` helpers. Workspace access joins `workspace_memberships` and derives `owner | member` from `workspaces.owner_id`; diagram access joins through membership in the diagram's actual parent workspace and optionally rejects mismatched expected workspace identifiers. Nonexistent and unauthorised records both return null so routes hide existence. `access/errors.ts` holds domain errors (`WorkspaceNotFoundError`, `DiagramNotFoundError`, `ForbiddenWorkspaceActionError`).
+- `workspaces/validation.ts` owns runtime validation for workspace names, normalized member emails (reusing the S1 email rule) and UUID route identifiers. `workspaces/service.ts` owns atomic workspace creation, accessible listing/retrieval, member listing and owner-only membership addition with database-unique conflict mapping. `workspaces/routes.ts` registers authenticated `/api/workspaces*` routes and maps errors to the sanitized envelope.
+- `diagrams/document.ts` defines schema version 1 and creates the valid empty document (`version` starts at 1). `diagrams/validation.ts` validates diagram names. `diagrams/service.ts` enforces parent-workspace authorization before listing, creating or retrieving diagrams. `diagrams/routes.ts` registers `/api/workspaces/:id/diagrams*` and `/api/diagrams/:id` routes.
+- `app.ts` registers both new route modules alongside auth and the public health route; the global origin/JSON guard and sanitized error/not-found handlers remain unchanged. `createRequireAuth` is reused as a `preHandler` on every new route; resource authorization runs separately in the service/access layer.
+
+Future protected routes pass `{ preHandler: createRequireAuth(database, config) }` and read the authenticated user from `request.authUser`. Services reuse the access helpers rather than re-implementing membership checks; later mutation services should remain the single path for HTTP and socket writes.
