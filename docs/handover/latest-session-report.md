@@ -2,9 +2,9 @@
 
 ### Session identity
 
-- Session ID: S2C (subdivision of S2; parent S2 not accepted)
+- Session ID: S2C (subdivision of S2; parent S2 accepted after the owner-host S2A checks below)
 - Assigned objective: workspace interior (workspace members and diagram navigation) plus recording S2B acceptance
-- Final status: `ACCEPTED` (parent S2 remains unaccepted pending S2A owner-host confirmation)
+- Final status: `ACCEPTED` (S2A and parent S2 are also accepted)
 - Associated requirements: WORK, DIAG, UI
 - Scope guard: S3+ work was not started. No backend, database migration, dependency, lockfile, shared-contract or approved-dashboard changes were added. No diagram editing, React Flow, canvas, WebSocket/realtime, invitation, public-link, member-removal or role-editing features were added.
 
@@ -121,6 +121,10 @@ A separate two-browser experiment did not log out the other browser. That is exp
 
 With the owner reporting all required checks passing and visual review finding no defects, S2C is ACCEPTED. The optional diagram-destination network retry was not separately reported and remains a non-blocking unobserved state, alongside the previously noted transient loading presentation.
 
+### S2A owner-host confirmation and parent S2 acceptance
+
+The owner then supplied the outstanding S2A host evidence. `pnpm db:up` started/reused a healthy PostgreSQL container, and `pnpm db:migrate` reported `Database migrations applied`. The owner-host `pnpm test` run passed all 11 files / 103 tests, including the real-PostgreSQL integration suites. `docker compose exec postgres psql -U parley -d parley -c '\dt'` listed exactly `diagrams`, `sessions`, `users`, `workspace_memberships` and `workspaces`. The integrity query joining each workspace to its owner membership returned zero rows where that membership was missing. This completes S2A owner-host migration/test confirmation; S2A and the parent S2 are ACCEPTED. S3+ remains NOT_STARTED until separately authorised.
+
 ### Files changed
 
 - Routing/shell/state/API: `apps/web/src/App.tsx`, `router.tsx`, `components/AppShell.tsx`, `workspaces/WorkspaceContext.tsx`, `api/members.ts` (new), `api/diagrams.ts` (new), `api/workspaces.ts`, `workspaces/{validation,presentation}.ts`.
@@ -189,4 +193,4 @@ git push origin main
 
 ### Next bounded session
 
-S2C is ACCEPTED. S2A remains `IMPLEMENTED_AWAITING_USER_VERIFICATION` pending owner-host migration/test confirmation, so the parent S2 remains `IN_PROGRESS`. S3 canvas/document work, React Flow, realtime collaboration and later features were not started in S2C; begin them only in a separately authorised session after the remaining S2A acceptance boundary is resolved.
+S2A, S2B, S2C and the parent S2 are ACCEPTED. S3 canvas/document work, React Flow, realtime collaboration and later features were not started in S2C; begin them only in a separately authorised session.
