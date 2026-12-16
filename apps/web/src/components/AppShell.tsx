@@ -12,10 +12,14 @@ export function AppShell({
   user,
   onLogout,
   children,
+  wide = false,
 }: {
   user: AuthUser;
   onLogout: () => Promise<AuthActionResult>;
   children: ReactNode;
+  /** The diagram editor uses the full content column; other pages keep the
+   * dashboard reading width. */
+  wide?: boolean;
 }) {
   const { route, navigate } = useRouter();
   const { workspaces, status } = useWorkspaces();
@@ -93,8 +97,16 @@ export function AppShell({
         </div>
       ) : null}
 
-      <div className="flex flex-col lg:min-h-[calc(100vh-56px)] lg:grid lg:grid-cols-[224px_minmax(0,1fr)]">
-        <aside className="border-b border-border-subtle bg-surface-panel lg:w-56 lg:border-b-0 lg:border-r">
+      <div
+        className={`flex flex-col lg:grid lg:grid-cols-[224px_minmax(0,1fr)] ${
+          wide ? "lg:h-[calc(100vh-56px)]" : "lg:min-h-[calc(100vh-56px)]"
+        }`}
+      >
+        <aside
+          className={`border-b border-border-subtle bg-surface-panel lg:w-56 lg:border-b-0 lg:border-r ${
+            wide ? "lg:min-h-0 lg:overflow-y-auto" : ""
+          }`}
+        >
           <div className="p-4 lg:px-3 lg:py-5">
             <div className="flex items-center justify-between gap-3 px-1 lg:block">
               <div>
@@ -163,8 +175,22 @@ export function AppShell({
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8">
-          <div className="mx-auto w-full max-w-[960px]">{children}</div>
+        <main
+          className={
+            wide
+              ? "flex min-w-0 flex-1 flex-col px-4 py-4 sm:px-6 sm:py-5 lg:min-h-0"
+              : "min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8"
+          }
+        >
+          <div
+            className={
+              wide
+                ? "flex min-w-0 flex-1 flex-col lg:min-h-0"
+                : "mx-auto w-full max-w-[960px]"
+            }
+          >
+            {children}
+          </div>
         </main>
       </div>
     </div>

@@ -10,6 +10,7 @@ import {
   type DiagramResponse,
   type DiagramShapeVariant,
   type DiagramSummary,
+  type SaveDiagramRequest,
 } from "@parley/shared";
 import { apiRequest, type ApiResult } from "./client.ts";
 
@@ -263,6 +264,48 @@ export function getDiagram(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/diagrams/${encodeURIComponent(diagramId)}`,
     init,
     parseDiagramResponseFor({ workspaceId, diagramId }),
+    { expectedStatus: 200 },
+  );
+}
+
+/**
+ * Explicit full-document save. The body is exactly {document}; document.version
+ * is the last committed version the client loaded. Only a 200 response with the
+ * requested identifiers and exactly the next version counts as saved.
+ */
+export function saveDiagram(
+  workspaceId: string,
+  diagramId: string,
+  document: DiagramDocument,
+  signal?: AbortSignal,
+): Promise<ApiResult<DiagramResponse>> {
+  const expectedVersion = document.version;
+  const init: RequestInit = {
+    method: "PUT",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({ document } satisfies SaveDiagramRequest),
+  };
+  if (signal) {
+    init.signal = signal;
+  }
+  return apiRequest<DiagramResponse>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/diagrams/${encodeURIComponent(diagramId)}`,
+    init,
+    (value: unknown): DiagramResponse => {
+      const response = parseDiagramResponseFor({ workspaceId, diagramId })(
+        value,
+      );
+      if (
+        response.diagram.version !== expectedVersion + 1 ||
+        response.diagram.document.version !== expectedVersion + 1
+      ) {
+        throw new Error("Diagram save response did not advance the version");
+      }
+      return response;
+    },
     { expectedStatus: 200 },
   );
 }

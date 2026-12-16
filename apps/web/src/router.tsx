@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -36,10 +37,18 @@ type RouterLocation = {
   search: string;
 };
 
+/**
+ * A scoped history-exit guard. Returning false vetoes a popstate navigation
+ * before route state changes, so the current page can ask for confirmation
+ * without unmounting. It is not consulted for push/replace navigation.
+ */
+export type NavigationGuard = (nextPathname: string) => boolean;
+
 type RouterContextValue = {
   route: RouteMatch;
   location: RouterLocation;
   navigate: (to: RoutePath, options?: NavigationOptions) => void;
+  setNavigationGuard: (guard: NavigationGuard | null) => void;
 };
 
 const RouterContext = createContext<RouterContextValue | null>(null);
@@ -181,11 +190,33 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const [location, setLocation] = useState<RouterLocation>(() =>
     readLocation(),
   );
+  const locationRef = useRef(location);
+  const navigationGuardRef = useRef<NavigationGuard | null>(null);
+  locationRef.current = location;
 
   useEffect(() => {
-    const onPopState = () => setLocation(readLocation());
+    const onPopState = () => {
+      const next = readLocation();
+      const guard = navigationGuardRef.current;
+      if (guard && !guard(next.pathname)) {
+        // Restore the URL of the route that is still mounted. The next
+        // popstate is not fired by pushState, so the guard stays in control
+        // until the user confirms or cancels.
+        window.history.pushState(
+          null,
+          "",
+          `${locationRef.current.pathname}${locationRef.current.search}`,
+        );
+        return;
+      }
+      setLocation(next);
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const setNavigationGuard = useCallback((guard: NavigationGuard | null) => {
+    navigationGuardRef.current = guard;
   }, []);
 
   const navigate = useCallback((to: RoutePath, options?: NavigationOptions) => {
@@ -207,8 +238,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     [location.pathname],
   );
   const value = useMemo<RouterContextValue>(
-    () => ({ route, location, navigate }),
-    [route, location, navigate],
+    () => ({ route, location, navigate, setNavigationGuard }),
+    [route, location, navigate, setNavigationGuard],
   );
 
   return (

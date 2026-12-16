@@ -5,7 +5,7 @@ import { AppShell } from "./components/AppShell.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
-import { DiagramDetailPage } from "./pages/DiagramDetailPage.tsx";
+import { DiagramEditorPage } from "./pages/DiagramEditorPage.tsx";
 import { WorkspaceDetailPage } from "./pages/WorkspaceDetailPage.tsx";
 import { WorkspacesPage } from "./pages/WorkspacesPage.tsx";
 import {
@@ -51,7 +51,11 @@ function ProtectedApplication() {
       userId={auth.user.id}
       onSessionExpired={auth.expireSession}
     >
-      <AppShell user={auth.user} onLogout={auth.logout}>
+      <AppShell
+        user={auth.user}
+        onLogout={auth.logout}
+        wide={route.kind === "diagram"}
+      >
         {route.kind === "workspaces" ? <WorkspacesPage /> : null}
         {/* Key by route ids so a workspace or diagram change always mounts a
             fresh page instead of reusing stale section state. */}
@@ -62,7 +66,7 @@ function ProtectedApplication() {
           />
         ) : null}
         {route.kind === "diagram" ? (
-          <DiagramDetailPage
+          <DiagramEditorPage
             key={`${route.workspaceId}/${route.diagramId}`}
             workspaceId={route.workspaceId}
             diagramId={route.diagramId}

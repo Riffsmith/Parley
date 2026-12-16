@@ -10,6 +10,7 @@ import {
 } from "react";
 import type {
   DiagramDetail,
+  DiagramDocument,
   DiagramSummary,
   WorkspaceMember,
   WorkspaceSummary,
@@ -27,6 +28,7 @@ import {
   createDiagram as createDiagramRequest,
   getDiagram as getDiagramRequest,
   listDiagrams as listDiagramsRequest,
+  saveDiagram as saveDiagramRequest,
 } from "../api/diagrams.ts";
 import type { ApiError, ApiResult } from "../api/client.ts";
 
@@ -76,13 +78,24 @@ type WorkspaceContextValue = {
     diagramId: string,
     signal?: AbortSignal,
   ) => Promise<ApiResult<DiagramDetail>>;
+  saveDiagram: (
+    workspaceId: string,
+    diagramId: string,
+    document: DiagramDocument,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<DiagramDetail>>;
 };
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 /** One slot per logical operation so a newer request supersedes an older one. */
 type OperationKind =
-  "members" | "add-member" | "diagrams" | "create-diagram" | "diagram-detail";
+  | "members"
+  | "add-member"
+  | "diagrams"
+  | "create-diagram"
+  | "diagram-detail"
+  | "save-diagram";
 
 function cancelledResult(): ApiResult<never> {
   return {
@@ -124,6 +137,7 @@ export function WorkspaceProvider({
     diagrams: 0,
     "create-diagram": 0,
     "diagram-detail": 0,
+    "save-diagram": 0,
   });
   const operationAbortRefs = useRef<
     Partial<Record<OperationKind, AbortController>>
@@ -395,6 +409,30 @@ export function WorkspaceProvider({
     [guardedOperation],
   );
 
+  const saveDiagram = useCallback(
+    async (
+      workspaceId: string,
+      diagramId: string,
+      document: DiagramDocument,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<DiagramDetail>> => {
+      return guardedOperation(
+        "save-diagram",
+        (requestSignal) =>
+          saveDiagramRequest(
+            workspaceId,
+            diagramId,
+            document,
+            requestSignal,
+          ).then((response) =>
+            response.ok ? { ok: true, data: response.data.diagram } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     void loadWorkspaces();
@@ -429,6 +467,7 @@ export function WorkspaceProvider({
       listDiagrams,
       createDiagram,
       getDiagram,
+      saveDiagram,
     }),
     [
       state.status,
@@ -442,6 +481,7 @@ export function WorkspaceProvider({
       listDiagrams,
       createDiagram,
       getDiagram,
+      saveDiagram,
     ],
   );
 
