@@ -47,6 +47,12 @@ Keep the form to a centred 400px column. Registration adds name and password gui
 
 Use a 224px navigation rail and a content column with 32px padding. Prefer diagram rows over decorative previews until trustworthy previews exist. The selected workspace name is the page heading. Creation dialogs request only required names; they do not offer unavailable templates. Empty workspaces show a short explanation and a New diagram action. No-workspace state offers Create workspace and explains that an owner can add an existing account.
 
+### S2B application shell and temporary destination
+
+S2B implements the shell and workspace index without the selected workspace's diagram interface. `/workspaces` presents the complete server-ordered workspace register in the main region and compact workspace shortcuts in the rail. Flat divided rows show the actual name, `Owned by you` or `Shared with you`, the real update date and an Open link. There are no workspace cards, counts, previews, marketing areas or unsupported activity labels. At narrow widths the rail moves above the main region instead of using a menu with hidden navigation.
+
+The creation action opens a native modal dialog with one workspace-name field. Successful creation updates both register and shortcuts, then opens `/workspaces/:workspaceId`. Until S2C, that destination shows only the actual workspace name, access role, update date, a scope explanation and Back to workspaces; it has no diagram or member controls. Loading, request failure and unavailable-resource states remain inside the authenticated shell.
+
 ## Diagram workspace
 
 ```text

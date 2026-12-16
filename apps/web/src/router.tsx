@@ -9,59 +9,166 @@ import {
   type ReactNode,
 } from "react";
 
-export type RoutePath = "/" | "/login" | "/register";
+export type RoutePath =
+  "/" | "/login" | "/register" | "/workspaces" | `/workspaces/${string}`;
 
-const KNOWN_PATHS: RoutePath[] = ["/", "/login", "/register"];
+export type RouteMatch =
+  | { kind: "root"; path: "/" }
+  | { kind: "login"; path: "/login" }
+  | { kind: "register"; path: "/register" }
+  | { kind: "workspaces"; path: "/workspaces" }
+  | { kind: "workspace"; path: RoutePath; workspaceId: string }
+  | { kind: "not-found"; path: string };
 
-function normalizePath(pathname: string): RoutePath {
-  return pathname === "/login" || pathname === "/register" ? pathname : "/";
-}
+export type NavigationOptions = {
+  replace?: boolean | undefined;
+  query?: Record<string, string> | undefined;
+};
+
+type RouterLocation = {
+  pathname: string;
+  search: string;
+};
 
 type RouterContextValue = {
-  path: RoutePath;
-  navigate: (to: RoutePath, options?: { replace?: boolean }) => void;
+  route: RouteMatch;
+  location: RouterLocation;
+  navigate: (to: RoutePath, options?: NavigationOptions) => void;
 };
 
 const RouterContext = createContext<RouterContextValue | null>(null);
 
+function normalizePathname(pathname: string): string {
+  if (pathname.length > 1 && pathname.endsWith("/")) {
+    return pathname.slice(0, -1);
+  }
+  return pathname || "/";
+}
+
+function safeDecodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+/** Pure structural route matcher used by the provider and focused tests. */
+export function matchRoute(pathname: string): RouteMatch {
+  const normalized = normalizePathname(pathname);
+  if (normalized === "/") {
+    return { kind: "root", path: "/" };
+  }
+  if (normalized === "/login") {
+    return { kind: "login", path: "/login" };
+  }
+  if (normalized === "/register") {
+    return { kind: "register", path: "/register" };
+  }
+  if (normalized === "/workspaces") {
+    return { kind: "workspaces", path: "/workspaces" };
+  }
+  if (normalized.startsWith("/workspaces/")) {
+    const rawSegment = normalized.slice("/workspaces/".length);
+    const workspaceId = safeDecodeSegment(rawSegment);
+    if (
+      workspaceId === null ||
+      workspaceId.length === 0 ||
+      workspaceId.includes("/") ||
+      workspaceId.includes("\\")
+    ) {
+      return { kind: "not-found", path: normalized };
+    }
+    return {
+      kind: "workspace",
+      path: `/workspaces/${rawSegment}`,
+      workspaceId,
+    };
+  }
+  return { kind: "not-found", path: normalized };
+}
+
+function isProtectedRoute(
+  route: RouteMatch,
+): route is Extract<RouteMatch, { kind: "workspaces" | "workspace" }> {
+  return route.kind === "workspaces" || route.kind === "workspace";
+}
+
 /**
- * Minimal History API router for the three S1 screens. Keeping it dependency
- * free is sufficient until the workspace routes arrive in S2.
+ * Return paths are deliberately restricted to known internal protected routes.
+ * This prevents an attacker-supplied login URL from becoming an open redirect.
  */
+export function getSafeReturnPath(search: string): RoutePath | null {
+  const candidate = new URLSearchParams(search).get("returnTo");
+  if (
+    candidate === null ||
+    !candidate.startsWith("/") ||
+    candidate.startsWith("//") ||
+    candidate.includes("\\") ||
+    candidate.includes("?") ||
+    candidate.includes("#")
+  ) {
+    return null;
+  }
+  const route = matchRoute(candidate);
+  return isProtectedRoute(route) ? route.path : null;
+}
+
+function buildLocation(
+  pathname: RoutePath,
+  query?: Record<string, string>,
+): RouterLocation {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query ?? {})) {
+    params.set(key, value);
+  }
+  const serialized = params.toString();
+  return {
+    pathname,
+    search: serialized ? `?${serialized}` : "",
+  };
+}
+
+function readLocation(): RouterLocation {
+  return {
+    pathname: window.location.pathname,
+    search: window.location.search,
+  };
+}
+
+/** Minimal History API router for Parley's dependency-free application shell. */
 export function RouterProvider({ children }: { children: ReactNode }) {
-  const [path, setPath] = useState<RoutePath>(() =>
-    normalizePath(window.location.pathname),
+  const [location, setLocation] = useState<RouterLocation>(() =>
+    readLocation(),
   );
 
   useEffect(() => {
-    const canonical = normalizePath(window.location.pathname);
-    if (window.location.pathname !== canonical) {
-      window.history.replaceState(null, "", canonical);
-    }
-    setPath(canonical);
-    const onPopState = () => setPath(normalizePath(window.location.pathname));
+    const onPopState = () => setLocation(readLocation());
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = useCallback(
-    (to: RoutePath, options?: { replace?: boolean }) => {
-      const target = KNOWN_PATHS.includes(to) ? to : "/";
-      if (window.location.pathname !== target) {
-        if (options?.replace) {
-          window.history.replaceState(null, "", target);
-        } else {
-          window.history.pushState(null, "", target);
-        }
+  const navigate = useCallback((to: RoutePath, options?: NavigationOptions) => {
+    const next = buildLocation(to, options?.query);
+    const nextUrl = `${next.pathname}${next.search}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== nextUrl) {
+      if (options?.replace) {
+        window.history.replaceState(null, "", nextUrl);
+      } else {
+        window.history.pushState(null, "", nextUrl);
       }
-      setPath(target);
-    },
-    [],
-  );
+    }
+    setLocation(next);
+  }, []);
 
+  const route = useMemo(
+    () => matchRoute(location.pathname),
+    [location.pathname],
+  );
   const value = useMemo<RouterContextValue>(
-    () => ({ path, navigate }),
-    [path, navigate],
+    () => ({ route, location, navigate }),
+    [route, location, navigate],
   );
 
   return (
@@ -81,12 +188,16 @@ export function Link({
   to,
   children,
   className,
+  query,
 }: {
   to: RoutePath;
   children: ReactNode;
   className?: string | undefined;
+  query?: Record<string, string> | undefined;
 }) {
   const { navigate } = useRouter();
+  const location = buildLocation(to, query);
+
   function handleClick(event: MouseEvent<HTMLAnchorElement>) {
     if (
       event.defaultPrevented ||
@@ -99,10 +210,15 @@ export function Link({
       return;
     }
     event.preventDefault();
-    navigate(to);
+    navigate(to, { query });
   }
+
   return (
-    <a href={to} onClick={handleClick} className={className}>
+    <a
+      href={`${location.pathname}${location.search}`}
+      onClick={handleClick}
+      className={className}
+    >
       {children}
     </a>
   );

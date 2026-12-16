@@ -223,6 +223,23 @@
     outline-offset: 2px;
     border-radius: 2px;
   }
+
+  .parley-dialog {
+    width: min(400px, calc(100% - 32px));
+    max-height: calc(100vh - 32px);
+    margin: auto;
+    overflow: auto;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-panel);
+    background: var(--color-surface-panel);
+    color: var(--color-text-primary);
+    padding: 24px;
+    box-shadow: var(--shadow-floating);
+  }
+
+  .parley-dialog::backdrop {
+    background: color-mix(in srgb, var(--color-text-primary) 35%, transparent);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

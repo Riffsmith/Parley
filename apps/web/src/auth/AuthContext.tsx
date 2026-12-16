@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -17,6 +18,7 @@ import {
 } from "./api.ts";
 
 export type AuthStatus = "loading" | "authenticated" | "anonymous";
+export type SessionEndReason = "expired" | "logged-out" | null;
 
 export type AuthActionResult = { ok: true } | { ok: false; error: ApiError };
 
@@ -24,9 +26,11 @@ type AuthContextValue = {
   status: AuthStatus;
   user: AuthUser | null;
   sessionError: string | null;
+  sessionEndReason: SessionEndReason;
   login: (input: LoginRequest) => Promise<AuthActionResult>;
   register: (input: RegisterRequest) => Promise<AuthActionResult>;
   logout: () => Promise<AuthActionResult>;
+  expireSession: (expectedUserId: string) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -40,6 +44,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [sessionEndReason, setSessionEndReason] =
+    useState<SessionEndReason>(null);
+  const userRef = useRef<AuthUser | null>(null);
+
+  const updateUser = useCallback((nextUser: AuthUser | null) => {
+    userRef.current = nextUser;
+    setUser(nextUser);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,27 +60,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (result.ok) {
-        setUser(result.data.user);
+        updateUser(result.data.user);
         setStatus("authenticated");
         setSessionError(null);
+        setSessionEndReason(null);
       } else {
-        setUser(null);
+        updateUser(null);
         setStatus("anonymous");
         setSessionError(
           result.error.status === 401 ? null : result.error.message,
         );
+        setSessionEndReason(null);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [updateUser]);
 
-  const applySession = useCallback((nextUser: AuthUser) => {
-    setUser(nextUser);
-    setStatus("authenticated");
-    setSessionError(null);
-  }, []);
+  const applySession = useCallback(
+    (nextUser: AuthUser) => {
+      updateUser(nextUser);
+      setStatus("authenticated");
+      setSessionError(null);
+      setSessionEndReason(null);
+    },
+    [updateUser],
+  );
 
   const login = useCallback(
     async (input: LoginRequest): Promise<AuthActionResult> => {
@@ -100,15 +118,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: result.error };
     }
     // Only clear local protected state after the server confirms invalidation.
-    setUser(null);
+    updateUser(null);
     setStatus("anonymous");
     setSessionError(null);
+    setSessionEndReason("logged-out");
     return { ok: true };
-  }, []);
+  }, [updateUser]);
+
+  const expireSession = useCallback(
+    (expectedUserId: string) => {
+      // A late response from an earlier account must never clear a newer
+      // account's session. Workspace request generations additionally prevent
+      // an earlier request for the same account from reaching this boundary.
+      if (userRef.current?.id !== expectedUserId) {
+        return;
+      }
+      updateUser(null);
+      setStatus("anonymous");
+      setSessionError("Your session has expired. Sign in to continue.");
+      setSessionEndReason("expired");
+    },
+    [updateUser],
+  );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, sessionError, login, register, logout }),
-    [status, user, sessionError, login, register, logout],
+    () => ({
+      status,
+      user,
+      sessionError,
+      sessionEndReason,
+      login,
+      register,
+      logout,
+      expireSession,
+    }),
+    [
+      status,
+      user,
+      sessionError,
+      sessionEndReason,
+      login,
+      register,
+      logout,
+      expireSession,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
 export type TextFieldProps = {
@@ -15,6 +15,7 @@ export type TextFieldProps = {
   autoFocus?: boolean | undefined;
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
+  inputRef?: Ref<HTMLInputElement> | undefined;
 };
 
 export function TextField({
@@ -31,6 +32,7 @@ export function TextField({
   autoFocus,
   disabled,
   placeholder,
+  inputRef,
 }: TextFieldProps) {
   const [showPassword, setShowPassword] = useState(false);
   const isPassword = type === "password";
@@ -47,6 +49,7 @@ export function TextField({
       </label>
       <div className="relative">
         <input
+          ref={inputRef}
           id={id}
           name={name}
           type={resolvedType}

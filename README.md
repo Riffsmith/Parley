@@ -4,7 +4,7 @@ Parley is a real-time collaborative technical design and troubleshooting workspa
 
 React, TypeScript and Vite provide the frontend. Fastify and Node.js provide the API. PostgreSQL, React Flow and WebSockets are the adopted stack for later sessions. One origin and one backend instance keep deployment simple.
 
-S0 established the scaffold. S1 added the PostgreSQL/Drizzle foundation, user and session migrations, authentication APIs and the login, registration and authenticated landing interfaces. S2A adds the workspace/membership/diagram schema and migration, reusable resource authorization, authenticated workspace/membership/diagram backend APIs and shared browser-safe contracts, with no frontend changes. See the [session report](docs/handover/latest-session-report.md) for verification status and owner-host steps.
+S0 established the scaffold. S1 added the PostgreSQL/Drizzle foundation, user and session migrations, authentication APIs and login/registration interfaces. S2A added the workspace/membership/diagram schema and migration, reusable resource authorization, authenticated backend APIs and shared browser-safe contracts. S2B adds the authenticated application shell, workspace dashboard and creation dialog, protected workspace routes and a temporary workspace destination. See the [session report](docs/handover/latest-session-report.md) for verification status and owner-host steps.
 
 ## Local setup
 
@@ -86,4 +86,4 @@ Passwords are stored as salted scrypt hashes. Session tokens are random 32-byte 
 | `pnpm db:migrate`                   | Apply committed migrations to `DATABASE_URL` |
 | `pnpm --filter @parley/api start`   | Run built API                                |
 
-`pnpm test` requires `TEST_DATABASE_URL` in the environment or the root `.env`. See the [latest session report](docs/handover/latest-session-report.md) for the S1 owner-host verification checklist and screenshot requests. Start with the [documentation router](docs/README.md) or [handover](docs/handover/development-handover.md).
+`pnpm test` requires `TEST_DATABASE_URL` in the environment or the root `.env`. See the [latest session report](docs/handover/latest-session-report.md) for the S2B owner-host verification checklist and screenshot requests. Start with the [documentation router](docs/README.md) or [handover](docs/handover/development-handover.md).

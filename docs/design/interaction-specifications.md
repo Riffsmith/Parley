@@ -4,7 +4,7 @@ These behaviours implement the approved [requirements](../product/requirements.m
 
 ## Authentication and navigation
 
-Registration and login validate required fields before submission, then display server validation without discarding user input. Pending submission disables duplicate submits and changes the action label. Never reveal whether a login email exists. Logout waits for session invalidation, clears local protected state and returns to login; failure remains visible with retry. Workspace/diagram creation keeps its dialog open on failure and navigates only after successful creation.
+Registration and login validate required fields before submission, then display server validation without discarding user input. Pending submission disables duplicate submits and shows a spinner while retaining the action label, following the [component state rule](design-system.md). Never reveal whether a login email exists. Logout waits for session invalidation, clears local protected state and returns to login; failure remains visible with retry. Workspace/diagram creation keeps its dialog open on failure and navigates only after successful creation.
 
 Share opens a dialog containing the diagram link, current workspace members and an explanation that only members can open the link. Copy link confirms clipboard success or offers selectable text if unavailable. Only the owner sees Add existing user by email. Members see the owner-contact explanation. No public access toggle or permission hierarchy is shown.
 

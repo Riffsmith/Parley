@@ -2,177 +2,191 @@
 
 ### Session identity
 
-- Session ID: S2A (subdivision of S2; parent S2 not accepted)
-- Assigned objective: Database, resource authorization and backend APIs for workspaces, membership and diagrams
-- Final status: `IMPLEMENTED_AWAITING_USER_VERIFICATION` (automated checks and real-PostgreSQL integration tests pass in the agent sandbox; owner-host migration/test confirmation and acceptance pending)
-- Associated requirements: WORK, DIAG, DATA (no UI/frontend work)
-- Scope guard: S2B and S2C were not started; `apps/web/` was not modified; no React Flow, diagram editing/mutation APIs, WebSockets, collaboration, comments, revisions or decision notes were added.
+- Session ID: S2B (subdivision of S2; parent S2 not accepted)
+- Assigned objective: Reusable authenticated application shell and workspace dashboard
+- Final status: `IMPLEMENTED_AWAITING_USER_VERIFICATION`
+- Associated requirements: WORK, UI
+- Scope guard: S2C and later sessions were not started. No member-management or diagram-list UI, diagram editing, React Flow, WebSockets, backend changes, database migrations or shared-contract changes were added.
 
-### Skills, planning and delegation
+### Repository and delegation
 
-- Discovered installed skills under `.agents/skills/`: `.agents/skills/react-flow-skill/SKILL.md` (loaded and consulted `references/fundamentals.md` and `references/typescript.md` for node/edge stable IDs and document compatibility; no React Flow dependency installed) and `.agents/skills/frontend-design/SKILL.md` (location recorded for S2B; not applied to backend work).
-- No Karpathy skill is installed in this repository; this was verified by searching the project tree. `AGENTS.md` gained a concise "Installed skills" section naming the discoverable locations, loading conditions and the absence of Karpathy.
-- Runtime subagent delegation remains unavailable in this harness (no spawn tool). The orchestrator performed the bounded backend and test work directly, reserved file ownership (shared contracts/integration/docs retained by orchestrator), and performed a documented targeted review of `createRequireAuth` integration with the new routes, resource authorization, non-disclosure behaviour, validation and test coverage. Independent QA-agent review could not be performed; that limitation is recorded.
+- Initial Git state: clean working tree on `main`, with configured remote `origin` (`git@github.com-personal:riffsmith/Parley.git`). The only commit shown by the initial five-entry log was `875b351 project scaffolded and database initiated`.
+- Baseline checks before frontend changes: `pnpm typecheck` passed and `pnpm test` passed all 46 existing tests.
+- Runtime subagent delegation was available. A read-only UI designer established the visual direction; a frontend engineer owned `apps/web/src/**`; an independent QA reviewer inspected the implementation and tests, ran non-browser checks and re-reviewed remediations. The orchestrator retained documentation, integration and Git policy.
+- No agent staged, committed, pushed, created a branch/worktree or otherwise published repository changes.
+- `AGENTS.md` is ignored and untracked through the existing `.gitignore`. It was updated as requested with permanent owner-only Git staging/publication and plain-English commit-message rules. The owner commands below therefore stage that one intended ignored file explicitly; no other ignored files are included.
+- There were no pre-existing owner modifications in the initial working tree and no mixed pre-existing/session files.
 
-### Implemented work
+### Skills and design influence
 
-**Schema and migration (S2A data model)**
+- `.agents/skills/frontend-design/SKILL.md` was read in full by the orchestrator and each participating UI/frontend/QA specialist. It directly produced the technical-workspace-register direction: flat divided rows instead of a generic card grid, no KPI tiles/hero/gradients/previews, sentence-case task copy, quiet spacing, real API-backed metadata only, one restrained selected-navigation emphasis and explicit empty/failure guidance.
+- The design self-critique rejected a generic SaaS dashboard. The main region contains the full register; the 224px rail provides compact shortcuts rather than replacing the dashboard. Existing system typography and semantic tokens preserve consistency with authentication screens.
+- `.agents/skills/react-flow-skill/SKILL.md` was consulted only at its entry point. No application-shell decision required canvas references, no React Flow dependency was installed and no canvas functionality was implemented.
+- No Karpathy skill is installed. S2B rechecked `.agents/skills/` and found only `frontend-design` and `react-flow-skill`; the limitation is recorded and did not block the simple implementation.
 
-- Extended `apps/api/src/db/schema.ts` with Drizzle tables `workspaces`, `workspace_memberships` and `diagrams`.
-- `workspaces`: UUID PK, trimmed non-empty name (1–120 chars check), `owner_id` FK to `users` (`ON DELETE RESTRICT`, indexed), required creation/update timestamps. Ownership has one source of truth (`workspaces.owner_id`).
-- `workspace_memberships`: UUID PK, workspace FK cascade, user FK cascade, creation timestamp, unique constraint `workspace_memberships_workspace_user_unique` on `(workspace_id, user_id)` and user index. Every owner is represented by a membership row.
-- `diagrams`: UUID PK, workspace FK cascade, name (1–120 check), creator FK (`ON DELETE RESTRICT`), JSONB `document` (object check), integer `version` (`>= 1` check, default 1), required timestamps, workspace and creator indexes.
-- Generated committed migration `apps/api/db/migrations/0001_real_loners.sql` (plus Drizzle journal/snapshot) using `pnpm db:generate`; S1 migration `0000_legal_blink.sql` was not modified.
-- Workspace creation inserts the workspace and owner membership in one transaction. Owner-only membership additions rely on the database unique constraint to reject concurrent duplicates.
+### Implemented application shell and routing
 
-**Resource authorization**
+- `apps/web/src/components/AppShell.tsx`: reusable authenticated shell with Parley branding, 56px header, user identity, working server-confirmed logout with failure/retry, compact workspace shortcuts, creation action and responsive navigation rail. Below the desktop breakpoint the rail moves above the content instead of using a nonfunctional menu.
+- `apps/web/src/App.tsx`: protects workspace routes behind the existing session check, keys workspace state by user ID and redirects `/` to `/workspaces`. The S1 `LandingPage.tsx` placeholder was deleted.
+- `apps/web/src/router.tsx`: dependency-free structural route matching for `/`, `/login`, `/register`, `/workspaces` and `/workspaces/:workspaceId`; direct URLs, dynamic identifiers, trailing-slash normalization, browser back/forward and unknown-route handling. Anonymous protected navigation uses a sanitized internal `returnTo`; external, protocol-relative, authentication and unknown return targets are rejected.
+- `apps/web/src/pages/NotFoundPage.tsx`: honest invalid-route destination with a working navigation action.
+- The shell does not impose the dashboard content column on a future full-screen editor. No routing or state-management dependency was introduced.
 
-- Added `apps/api/src/access/resource-access.ts` with reusable `findWorkspaceAccess(database, workspaceId, userId)` and `findDiagramAccess(database, diagramId, userId, expectedWorkspaceId?)`, returning derived role `owner | member`; nonexistent and unauthorised resources both return `null` so handlers avoid existence disclosure.
-- Diagram access is resolved by inner-joining membership in the diagram's actual parent workspace; an optional expected workspace ID rejects mismatched workspace/diagram identifiers even when the user belongs to both workspaces.
-- Added `apps/api/src/access/errors.ts` domain errors mapped to sanitized responses: `404 NOT_FOUND` for nonexistent/outsider workspace or diagram (identical message/body), `403 FORBIDDEN` for ordinary-member owner-only actions.
-- Reused existing `createRequireAuth(database, config)` as `preHandler` on every new route; no authentication mechanism was changed. Targeted review found the guard attaches `request.authUser` or replies `401 UNAUTHENTICATED` before handlers run, and route handlers read the user only after the guard.
+### Workspace dashboard and creation
 
-**Workspace and membership APIs**
+- `apps/web/src/pages/WorkspacesPage.tsx`: real `GET /api/workspaces` dashboard with visible loading label/layout placeholders, actionable request failure and retry, a first-workspace state with inline creation, and the populated register. Loading is distinct from empty and error states.
+- `apps/web/src/components/WorkspaceRegister.tsx`: complete server-ordered list with actual workspace names, `Owned by you`/`Shared with you`, real UTC `updatedAt` dates and working Open links. Long names wrap; each repeated Open action has a workspace-specific accessible name. No counts, avatars, previews or activity claims are fabricated.
+- `apps/web/src/components/CreateWorkspaceDialog.tsx`: native modal dialog with initial input focus, native focus containment, safe Escape/Cancel dismissal, trigger-focus restoration after ordinary dismissal, and no obsolete-trigger restoration after successful navigation. Pending submission cannot be ambiguously dismissed.
+- `apps/web/src/workspaces/validation.ts`: trims and validates with shared `workspaceLimits` (1–120 characters). Empty/whitespace and over-limit input produce field feedback. Failed requests retain input and map server `name`/`form` errors; a pending ref plus disabled controls prevents duplicate submission. The button retains `Create workspace` and adds a spinner while pending.
+- Successful `POST /api/workspaces` requires HTTP 201, prepends the returned record to the shared list/sidebar without a reload and opens `/workspaces/:workspaceId`. Duplicate names are not restricted by the frontend.
+- `apps/web/src/pages/WorkspaceDetailPage.tsx`: temporary protected destination using only `GET /api/workspaces/:id`. It shows actual name, role, update date, a neutral scope explanation and Back to workspaces. Network/server failures offer Retry; malformed IDs and inaccessible/nonexistent workspaces reveal no protected content. It does not fetch members or diagrams or show future controls.
 
-- `apps/api/src/workspaces/validation.ts`: runtime validation for names, normalized member email (reusing exported S1 `normalizeEmail`/new `isValidEmail` helper) and UUID identifiers.
-- `apps/api/src/workspaces/service.ts`: transactional workspace creation, accessible owned/shared listing, authorised workspace retrieval, member listing (owner included) and owner-only add-member-by-email with unknown-user, already-member and concurrent-conflict handling.
-- `apps/api/src/workspaces/routes.ts`: authenticated routes and sanitized error mapping.
-- No invitation email, token, public link or user directory was implemented.
+### API, authentication and state boundaries
 
-**Diagram APIs and document**
+- `apps/web/src/api/client.ts`: shared browser fetch boundary using relative URLs, `credentials: "same-origin"`, existing sanitized error envelopes, expected success statuses, abort/network handling and `unknown` response parsing. Authentication API exports remain compatible from `apps/web/src/auth/api.ts`.
+- `apps/web/src/api/workspaces.ts`: runtime-narrowed list/create/get clients using the existing shared workspace contracts. No backend statistics or additional requests are invented.
+- `apps/web/src/auth/AuthContext.tsx`: existing authentication mechanism remains intact. A bounded expected-user `expireSession` transition clears protected state after workspace API 401 responses, explains expiry on the login screen and preserves a safe return path. Login 401 credential errors remain ordinary form errors; logout remains server-confirmed.
+- `apps/web/src/workspaces/WorkspaceContext.tsx`: workspace-only state separate from authentication. The provider is keyed by authenticated user ID, so logout/account switching destroys the old list. Abort controllers, independent list/detail/create generations, mounted checks and expected-user checks prevent obsolete responses from overwriting state or expiring a newer account. Creation invalidates older list requests before prepending the new record.
+- `apps/web/src/workspaces/presentation.ts`: role labels, stable UTC date formatting and non-disclosing workspace error messages.
 
-- `apps/api/src/diagrams/document.ts`: v1 schema constant and `createEmptyDiagramDocument()` returning `{schemaVersion: 1, version: 1, nodes: [], edges: []}`.
-- `apps/api/src/diagrams/validation.ts`, `service.ts`, `routes.ts`: authenticated workspace-scoped list/create, direct retrieval and nested workspace-scoped retrieval, all enforcing parent-workspace membership. No mutation/autosave/sync endpoints were added.
-- Document version semantics: creation persists `diagrams.version = 1` and `document.version = 1`. Future accepted edits must increment both atomically under a row lock.
+### Design tokens and components
 
-**Shared contracts**
+Existing semantic tokens in `apps/web/src/styles/index.css` remain the only palette: `#F4F6F8` app surface, white panels, `#D8DEE8` borders and `#2459C4` accent. Components consume semantic Tailwind classes; no competing raw palette was added. Existing type scale, control/panel radii, focus rings, reduced-motion handling and floating dialog shadow are reused. `TextField.tsx` gained only an optional input ref for deterministic dialog focus. No comprehensive component library or dark theme was added.
 
-- Extended `packages/shared/src/index.ts` with browser-safe workspace/membership/diagram request, response and document types and name limits. No runtime API import of shared code was added (types only, consistent with S1).
+### Review and remediation
 
-**Tests**
+Independent QA initially found no blockers and identified low-severity polish items: repeated Open-link accessible names, first-workspace copy/action, narrow-screen access labeling and a pending-label documentation conflict. The frontend engineer made bounded fixes; QA re-inspected them and reported all findings closed with no new issues. The dashboard loading label is now visible and exposes `aria-busy`. `docs/design/interaction-specifications.md` now agrees with the design system that pending buttons retain their label and add a spinner.
 
-- Added `apps/api/test/workspaces.integration.test.ts` (15 tests) using Fastify injection and real PostgreSQL.
-- Updated `apps/api/test/test-database.ts` to truncate `diagrams, workspace_memberships, workspaces` alongside `sessions, users`.
-- Updated `vitest.config.mts` with `fileParallelism: false` after observing a real concurrent-migration/truncate race between the two database suites sharing `parley_test`; sequential execution avoids cross-suite state corruption.
+### Owner visual review follow-up
 
-### Repository changes
+The owner supplied screenshots of the empty dashboard, a populated dashboard with four real workspaces, the creation dialog and the temporary workspace destination. Review against the design system found the shell, navigation, empty-state hierarchy, dialog and detail composition consistent with the approved direction. The repeated wrapping of the UTC suffix in the populated register was the remaining visual defect. `WorkspaceRegister.tsx` now keeps the timestamp on one line, shows the Updated prefix only on narrow screens and retains it for screen readers on wide screens. All automated checks were rerun successfully after this correction. The owner then supplied the corrected populated screenshot, confirming single-line UTC dates and preserved alignment. Screenshot review is complete with no remaining visual defects. The owner subsequently confirmed dialog focus/Escape/Cancel and pending spinner behavior, direct/invalid routes and browser history, logout/account switching and anonymous return navigation, and session-expiry handling. Loading remained too fast to observe under local Slow 3G throttling. An initial broad request-blocking setup produced a grey screen, but blocking only the exact `/api/workspaces` URL then showed the intended shell, actionable network error and Retry. The owner unblocked the request and confirmed that Retry restored the populated list without a reload. Dashboard error/Retry is therefore accepted; only the transient loading presentation remains unobserved.
 
-Git metadata remains unavailable; recorded file inventory (no Git diff review performed):
+No known outstanding implementation defect or automated-check failure remains. Native dialog behavior and runtime navigation/session flows still require owner acceptance; static review and node tests are not visual verification.
 
-- Modified existing: `AGENTS.md`, `README.md`, `vitest.config.mts`, `apps/api/src/app.ts`, `apps/api/src/auth/validation.ts` (export `isValidEmail` and reuse), `apps/api/src/db/schema.ts`, `apps/api/db/README.md`, `apps/api/test/test-database.ts`, `packages/shared/src/index.ts`, `docs/architecture/{api-contracts,backend-architecture,database-model,diagram-document}.md`, `docs/decisions/{workspace-access,diagram-persistence}.md`, `docs/implementation/{development-roadmap,task-breakdown}.md`, `docs/handover/{project-status,development-handover,known-issues,latest-session-report}.md`.
-- New API files: `apps/api/src/access/{errors,resource-access}.ts`, `apps/api/src/workspaces/{validation,service,routes}.ts`, `apps/api/src/diagrams/{document,validation,service,routes}.ts`.
-- New migration files: `apps/api/db/migrations/0001_real_loners.sql` plus generated `meta/` journal and snapshot updates.
-- New test file: `apps/api/test/workspaces.integration.test.ts`.
-- Unchanged: `apps/web/**`, S1 migration `apps/api/db/migrations/0000_legal_blink.sql`, auth service/cookie/guard logic, root dependencies/lockfile.
+### Automated verification
 
-### Technical decisions
+Final orchestrator results after remediation:
 
-- Ownership source of truth is `workspaces.owner_id`; membership rows always include the owner; role is derived rather than stored a second time.
-- Workspace and owner membership creation are one DB transaction; duplicate membership prevention is enforced by the unique constraint and mapped to `409 ALREADY_MEMBER`.
-- Outsiders/nonexistent workspace or diagram resources return identical `404 NOT_FOUND` bodies; ordinary-member owner-only attempts return `403 FORBIDDEN`; unknown member email only visible to an authorised owner (`404 USER_NOT_FOUND`).
-- Added nested `GET /api/workspaces/:workspaceId/diagrams/:diagramId` alongside `GET /api/diagrams/:id` to enforce and test mismatched parent/diagram identifier rejection; documented in `api-contracts.md`.
-- Initial diagram document/version start at 1; column and document versions must stay in sync on future mutations.
-- Vitest database suites run file-sequentially because they share the isolated test database.
+| Check               | Result                                                |
+| ------------------- | ----------------------------------------------------- |
+| `pnpm typecheck`    | Passed: shared, API and web                           |
+| `pnpm lint`         | Passed                                                |
+| `pnpm format:check` | Passed                                                |
+| `pnpm test`         | Passed: 9 files, 69 tests, 0 failed/skipped           |
+| `pnpm build`        | Passed: API TypeScript and web Vite production builds |
+| `git diff --check`  | Passed after final documentation reconciliation       |
 
-### Frontend integration contract (for S2B/S2C)
+Test composition: 46 preserved S1/S2A tests plus 23 new frontend tests. The full command executed the real-PostgreSQL integration suites successfully against the isolated test database. Agents did not migrate or modify the owner's development database; the owner subsequently applied the development migration and successfully created workspace records. New tests cover dynamic/invalid routes and safe returns, workspace name boundaries/trimming, owned/shared labels and honest date/error presentation, same-origin workspace list/create/get requests, expected statuses including 201, error envelopes/field errors, malformed success responses, network/abort/401 handling, and authentication API compatibility.
 
-All routes are under the same origin/Vite proxy, use the existing session cookie, and return `{error:{code,message,fieldErrors?}}` for failures. All S2A endpoints require authentication (`401 UNAUTHENTICATED`). Unsafe methods require exact `Origin: APP_ORIGIN` (`403 FORBIDDEN_ORIGIN`) and JSON content type (`400 INVALID_CONTENT_TYPE`). Malformed UUID params return `400 VALIDATION_ERROR` with `fieldErrors`.
+Final web build output after visual remediation: 2249 modules, 257.97 kB JavaScript (79.22 kB gzip) and 17.73 kB CSS (4.49 kB gzip). No dependencies or lockfile changes were introduced.
 
-| Endpoint                                               | Request                | Success                                                           | Relevant errors                                                                                                                                                          | Authorization                                                |
-| ------------------------------------------------------ | ---------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| `GET /api/workspaces`                                  | none                   | `200 {workspaces: WorkspaceSummary[]}` newest first, owned+shared | `401`                                                                                                                                                                    | Any authenticated user; only memberships returned            |
-| `POST /api/workspaces`                                 | `{name}` trimmed 1–120 | `201 {workspace: WorkspaceSummary}` (`role: "owner"`)             | `400 VALIDATION_ERROR` (`name`/`form`)                                                                                                                                   | Any authenticated user                                       |
-| `GET /api/workspaces/:id`                              | path `id` UUID         | `200 {workspace: WorkspaceSummary}`                               | `400 VALIDATION_ERROR`; `404 NOT_FOUND`                                                                                                                                  | Owner or member; outsider/nonexistent identical 404          |
-| `GET /api/workspaces/:id/members`                      | path `id`              | `200 {members: WorkspaceMember[]}` incl. owner                    | `400`; `404 NOT_FOUND`                                                                                                                                                   | Owner or member                                              |
-| `POST /api/workspaces/:id/members`                     | `{email}` normalized   | `201 {member: WorkspaceMember}` (`role: "member"`)                | `400 VALIDATION_ERROR`; `403 FORBIDDEN` (ordinary member); `404 NOT_FOUND` (workspace/outsider); `404 USER_NOT_FOUND`; `409 ALREADY_MEMBER` (duplicate/owner/concurrent) | Workspace owner only                                         |
-| `GET /api/workspaces/:id/diagrams`                     | path `id`              | `200 {diagrams: DiagramSummary[]}` newest first                   | `400`; `404 NOT_FOUND`                                                                                                                                                   | Owner or member                                              |
-| `POST /api/workspaces/:id/diagrams`                    | `{name}` trimmed 1–120 | `201 {diagram: DiagramDetail}` incl. empty v1 document            | `400 VALIDATION_ERROR`; `404 NOT_FOUND`                                                                                                                                  | Owner or member                                              |
-| `GET /api/workspaces/:workspaceId/diagrams/:diagramId` | both path UUIDs        | `200 {diagram: DiagramDetail}`                                    | `400 VALIDATION_ERROR` (`workspaceId`/`diagramId`); `404 NOT_FOUND`                                                                                                      | Owner or member of that workspace, diagram must belong to it |
-| `GET /api/diagrams/:id`                                | path `id`              | `200 {diagram: DiagramDetail}`                                    | `400`; `404 NOT_FOUND`                                                                                                                                                   | Owner or member of diagram's parent workspace                |
+### Owner-host startup and acceptance
 
-Type structures:
-
-- `WorkspaceSummary = {id, name, ownerId, role: "owner" | "member", createdAt, updatedAt}`
-- `WorkspaceMember = {userId, email, displayName, role: "owner" | "member", joinedAt}`
-- `DiagramSummary = {id, workspaceId, name, createdBy, version, createdAt, updatedAt}`
-- `DiagramDetail = DiagramSummary & {document: DiagramDocument}`
-- `DiagramDocument = {schemaVersion: 1, version: number, nodes: DiagramNode[], edges: DiagramEdge[]}`; initial `{schemaVersion: 1, version: 1, nodes: [], edges: []}`.
-- Request/response wrapper types: `CreateWorkspaceRequest`, `WorkspaceListResponse`, `WorkspaceResponse`, `WorkspaceMembersResponse`, `AddWorkspaceMemberRequest`, `AddWorkspaceMemberResponse`, `CreateDiagramRequest`, `DiagramListResponse`, `DiagramResponse`; limits `workspaceLimits`, `diagramLimits`.
-
-### Shared types
-
-All in `packages/shared/src/index.ts`: `workspaceLimits`, `diagramLimits`, `WorkspaceRole`, `WorkspaceSummary`, `WorkspaceMember`, `CreateWorkspaceRequest`, `WorkspaceListResponse`, `WorkspaceResponse`, `WorkspaceMembersResponse`, `AddWorkspaceMemberRequest`, `AddWorkspaceMemberResponse`, `DiagramNodeType`, `DiagramShapeVariant`, `DiagramNode`, `DiagramEdge`, `DiagramDocument`, `DiagramSummary`, `DiagramDetail`, `CreateDiagramRequest`, `DiagramListResponse`, `DiagramResponse` (plus existing S1 auth types).
-
-### Backend implementation locations
-
-- Schema: `apps/api/src/db/schema.ts`; migration: `apps/api/db/migrations/0001_real_loners.sql` and `apps/api/db/migrations/meta/`.
-- Resource authorization helpers: `apps/api/src/access/resource-access.ts`, `apps/api/src/access/errors.ts`.
-- Workspace/membership modules: `apps/api/src/workspaces/{validation,service,routes}.ts`.
-- Diagram modules: `apps/api/src/diagrams/{document,validation,service,routes}.ts`; initial document creator `createEmptyDiagramDocument`; version constants `DIAGRAM_SCHEMA_VERSION = 1`, `INITIAL_DIAGRAM_VERSION = 1`.
-- Member management: `addWorkspaceMember` in `apps/api/src/workspaces/service.ts` (owner check, normalized email lookup, owner/duplicate checks, DB unique conflict mapping).
-- App integration: `apps/api/src/app.ts` registers workspace and diagram routes after auth routes.
-
-### Verification results
-
-Commands and actual results in the agent sandbox (PostgreSQL 17 at `127.0.0.1:5432`, isolated test databases):
-
-- `pnpm db:generate`: passed; generated `apps/api/db/migrations/0001_real_loners.sql` and Drizzle metadata (5 tables).
-- Migration-preservation check: created temporary `parley_s2a_migration_test`; applied S1 migration via explicit migrator; inserted an S1 user (`s1-preserved@example.com`) and session row (`preserved-token-hash`); applied new migration; confirmed `Database migrations applied`, user/session rows still present, and tables `users`, `sessions`, `workspaces`, `workspace_memberships`, `diagrams` exist. Temporary database dropped afterwards.
-- `TEST_DATABASE_URL` default isolated `parley_test`: `pnpm test` passed 4 files / 46 tests — 11 auth unit, 1 health, 19 existing auth integration, 15 new workspace/membership/diagram integration tests.
-- Fresh-database check: created temporary `parley_s2a_fresh_test`; ran full `pnpm test` against it — 4 files / 46 tests passed (committed migrations applied from empty). Temporary database dropped afterwards.
-- New tests cover: atomic workspace+owner membership creation and duplicate DB constraint; workspace validation; owned/shared list filtering; owner/member retrieval and outsider/nonexistent identical 404; member list; unauthenticated rejection across all new routes; origin/JSON/malformed-JSON guards on new routes; owner adds normalized registered email and added user gains workspace/diagram access; unknown account; duplicate/owner-already-member; concurrent duplicate membership; ordinary member `403` and outsider `404`; diagram creation with persisted empty v1 document; diagram input/param validation; diagram list/retrieval isolation by workspace and role; mismatched workspace/diagram ID rejection; diagram/workspace DB constraints.
-- `pnpm typecheck`: passed (shared, api, web).
-- `pnpm lint`: passed.
-- `pnpm format` / `pnpm format:check`: passed.
-- `pnpm build`: passed (API `tsc`; web Vite build unchanged output 2239 modules, JS 239.80 kB, CSS 13.81 kB).
-
-**PostgreSQL verification status:** real PostgreSQL used for all S2A integration tests and migration checks; dev database not touched. Owner-host verification pending.
-
-**Independent review status:** unavailable (no runtime subagent spawn tool). Targeted orchestrator review completed; separate QA-agent review remains an explicit gap.
-
-**Outstanding defects and blockers:** none identified in automated checks. Pending owner-host migration/test confirmation and acceptance. No frontend or browser verification was applicable or performed.
-
-### Owner-host instructions
-
-Preserve the existing `.env`; do not overwrite existing values. No new dependencies were added in S2A, but run install to ensure workspace state is consistent:
+No dependencies were added, but install if workspace state needs reconciliation. Preserve the existing `.env` and owner data:
 
 ```sh
-# 1. Install workspace state (no new S2A dependencies)
 pnpm install
-
-# 2. Ensure PostgreSQL is running
 pnpm db:up
-
-# 3. Ensure the existing .env has APP_ORIGIN, DATABASE_URL and TEST_DATABASE_URL
-#    (TEST_DATABASE_URL must point at a separate test database, e.g. parley_test)
-#    If parley_test does not exist, create it once:
-docker compose exec postgres psql -U parley -d postgres -c 'CREATE DATABASE parley_test;'
-
-# 4. Apply committed migrations to the development database (preserves S1 data)
 pnpm db:migrate
-docker compose exec postgres psql -U parley -d parley -c '\dt'
-docker compose exec postgres psql -U parley -d parley -c '\d workspaces'
-docker compose exec postgres psql -U parley -d parley -c '\d workspace_memberships'
-docker compose exec postgres psql -U parley -d parley -c '\d diagrams'
-
-# 5. Run all tests (test helper loads TEST_DATABASE_URL from root .env)
 pnpm test
-
-# 6. Other checks
-pnpm typecheck
-pnpm lint
-pnpm format:check
-pnpm build
 ```
 
-Expected: step 4 reports `Database migrations applied`, `\dt` lists `users`, `sessions`, `workspaces`, `workspace_memberships`, `diagrams` plus Drizzle metadata; `\d workspace_memberships` shows the unique `(workspace_id, user_id)` constraint; `\d diagrams` shows the JSONB `document`, version check and FKs. Step 5 should report 4 test files / 46 passing tests. Existing S1 users/sessions must remain visible after migration (`SELECT count(*) FROM users; SELECT count(*) FROM sessions;`).
+Start the applications in two separate foreground terminals (do not use the historically problematic combined command):
 
-S2A has no visual acceptance requirement and no screenshots are requested; do not need to start dev servers for S2A acceptance.
+```sh
+pnpm dev:api
+```
 
-### Next session
+```sh
+pnpm dev:web
+```
 
-Recommended starting scope for S2B (only after S2A is accepted and S2B is separately authorised): protected application shell and workspace dashboard. Extend the custom router in `apps/web/src/router.tsx` (`KNOWN_PATHS` and protected routes such as `/workspaces`), add dashboard pages/components under `apps/web/src/`, and integrate with `/api/workspaces`, `GET /api/workspaces/:id`, and membership/diagram APIs using `AuthProvider` (`apps/web/src/auth/AuthContext.tsx`) and existing `apps/web/src/auth/api.ts` conventions (`credentials: "same-origin"`, relative `/api` URLs). Reuse S1 components/tokens (`apps/web/src/components/*`, `apps/web/src/styles/index.css`) and shared S2A types from `packages/shared/src/index.ts`. Relevant design/spec documents: `docs/design/design-system.md`, `docs/design/information-architecture.md`, `docs/design/interaction-specifications.md`, `docs/architecture/frontend-architecture.md`, `docs/architecture/api-contracts.md`, `docs/product/user-workflows.md`, `docs/decisions/workspace-access.md`; load `.agents/skills/frontend-design/SKILL.md` before UI design work. S2B should not implement workspace interior/member-management/diagram interfaces (reserved for S2C) or diagram editing/React Flow (S3+).
+Open `http://127.0.0.1:5173/workspaces` as the project owner. Use a fresh account for the empty state and real created records for the populated state. A shared row requires an existing S2A membership prepared through the backend/test setup; do not look for an S2C invitation control.
 
-### Handover updates
+Manual checklist:
 
-Updated `AGENTS.md`, `README.md`, `vitest.config.mts`, `apps/api/db/README.md`, API architecture/database/document/backend docs and workspace-access/diagram-persistence implementation notes, roadmap, task ledger, project status, development handover, known issues and this report. S2A stops here; no commit, push or publication was performed.
+1. **Empty dashboard:** with no workspaces, open `/workspaces`. Expect the shell, visible empty explanation and a main-region New workspace action, not a loading or error state. Capture screenshot 1.
+2. **Creation validation:** open New workspace. Expect focus in Workspace name. Submit whitespace and then 121 characters; expect inline errors, retained input and no navigation. Capture the open dialog as screenshot 2 (a validation state is useful).
+3. **Successful creation:** enter `Network review` and submit once. Expect the pending spinner with the same Create workspace label, then navigation to the new `/workspaces/<id>` destination. Expect actual name, Owned by you, real Updated date and Back to workspaces, with no member/diagram controls. Capture screenshot 3.
+4. **Populated dashboard:** return to `/workspaces` and create one or more additional real workspaces, such as `API architecture`. Expect newest records in the register and sidebar, correct role/date values and working Open links. If a shared membership exists, expect Shared with you on that record. Capture screenshot 4.
+5. **Dialog keyboard/focus:** open and dismiss with Cancel, then Escape. Expect focus to return to the triggering button. During a pending request, Cancel/Escape must not dismiss. Stop the API and submit a valid name to confirm failure preserves input; restart it and retry successfully.
+6. **Routes:** open a workspace URL directly and reload it; navigate back to the dashboard and use browser Back/Forward. Open `/workspaces/not-a-uuid`, an unknown UUID and `/does-not-exist`; expect safe invalid/unavailable/not-found feedback and working navigation without protected data.
+7. **Failure/retry and account isolation:** with the API stopped, load `/workspaces` and confirm an actionable error; restart and Retry. Log out and log in with another account; no previous-account rows or shortcuts should remain. Anonymous direct workspace navigation should show login and return to the safe internal location after authentication.
+8. **Optional responsive check:** at approximately 390px width, expect the workspace index above the main content, stacked metadata, usable dialog and no horizontal page overflow.
+
+Required screenshots for S2B visual acceptance—**empty dashboard, populated dashboard with several real workspaces, workspace creation dialog, and temporary workspace destination**—were supplied and reviewed. The corrected populated screenshot confirms that each real UTC date stays on one line. Screenshot review is complete with no remaining visual defects. All listed interaction checks except direct observation of the transient loading presentation have now been confirmed by the owner. S2B remains `IMPLEMENTED_AWAITING_USER_VERIFICATION` rather than accepted until the owner decides whether the loading evidence is sufficient for acceptance.
+
+### Files changed
+
+- Shell/routing/state/API: `apps/web/src/App.tsx`, `router.tsx`, `api/client.ts`, `api/workspaces.ts`, `auth/AuthContext.tsx`, `auth/api.ts`, `workspaces/WorkspaceContext.tsx`, `workspaces/{validation,presentation}.ts`.
+- Components/pages: `components/{AppShell,CreateWorkspaceDialog,WorkspaceRegister,TextField}.tsx`, `pages/{WorkspacesPage,WorkspaceDetailPage,NotFoundPage}.tsx`, `styles/index.css`; deleted `pages/LandingPage.tsx`.
+- Tests: `apps/web/src/router.test.ts`, `auth/api.test.ts`, `api/workspaces.test.ts`, `workspaces/{validation,presentation}.test.ts`.
+- Documentation: `AGENTS.md`, `README.md`, `docs/architecture/frontend-architecture.md`, `docs/design/{information-architecture,interaction-specifications}.md`, `docs/implementation/{agent-workflow,task-breakdown}.md`, and all four current handover files.
+- Unchanged: backend, migrations, shared contracts, dependencies, lockfile, authentication screens and owner environment/data files.
+
+### Owner-only Git commands
+
+The actual branch is `main` and remote is `origin`. The first block inspects tracked and untracked intended changes without publishing anything:
+
+```sh
+git status --short --branch
+git diff --stat
+git diff --check
+git diff
+git ls-files --others --exclude-standard
+git log -5 --oneline
+git branch --show-current
+git remote -v
+```
+
+Stage only the intended S2B paths, then inspect the complete staged diff (including new files and the deleted placeholder). The separate forced command is needed only for the requested, currently ignored `AGENTS.md`; omit it if the owner wants that policy to remain local. Do not add `.env`, build output or other ignored files.
+
+```sh
+git add -- \
+  README.md \
+  apps/web/src/App.tsx \
+  apps/web/src/api/client.ts \
+  apps/web/src/api/workspaces.ts \
+  apps/web/src/api/workspaces.test.ts \
+  apps/web/src/auth/AuthContext.tsx \
+  apps/web/src/auth/api.ts \
+  apps/web/src/auth/api.test.ts \
+  apps/web/src/components/AppShell.tsx \
+  apps/web/src/components/CreateWorkspaceDialog.tsx \
+  apps/web/src/components/TextField.tsx \
+  apps/web/src/components/WorkspaceRegister.tsx \
+  apps/web/src/pages/LandingPage.tsx \
+  apps/web/src/pages/NotFoundPage.tsx \
+  apps/web/src/pages/WorkspaceDetailPage.tsx \
+  apps/web/src/pages/WorkspacesPage.tsx \
+  apps/web/src/router.tsx \
+  apps/web/src/router.test.ts \
+  apps/web/src/styles/index.css \
+  apps/web/src/workspaces/WorkspaceContext.tsx \
+  apps/web/src/workspaces/presentation.ts \
+  apps/web/src/workspaces/presentation.test.ts \
+  apps/web/src/workspaces/validation.ts \
+  apps/web/src/workspaces/validation.test.ts \
+  docs/architecture/frontend-architecture.md \
+  docs/design/information-architecture.md \
+  docs/design/interaction-specifications.md \
+  docs/implementation/agent-workflow.md \
+  docs/implementation/task-breakdown.md \
+  docs/handover/project-status.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/latest-session-report.md
+
+git add -f -- AGENTS.md
+
+git diff --cached --stat
+git diff --cached --check
+git diff --cached
+
+git commit -m "Add workspace dashboard and navigation"
+git push origin main
+```
+
+### Next bounded session
+
+Recommend S2C only after separate owner authorization: replace the temporary workspace destination with the real workspace interior, add owner-only existing-account membership management, and add diagram list/create/open interfaces using the S2A APIs. Reuse `AppShell`, `WorkspaceContext`, `api/client.ts`, the native dialog and validation conventions. Preserve nonmember non-disclosure and add focused tests plus owner acceptance. Do not include React Flow, canvas editing or realtime collaboration; those remain S3+ scope. S2B stops here.
