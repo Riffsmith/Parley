@@ -64,7 +64,7 @@ const COLOR_TOKENS: Readonly<Record<string, string>> = {
 };
 
 export function colorForToken(token: string | undefined): string | undefined {
-  if (!token) {
+  if (!token || !Object.hasOwn(COLOR_TOKENS, token)) {
     return undefined;
   }
   return COLOR_TOKENS[token];
@@ -89,25 +89,56 @@ export function toFlowNode(node: DiagramNode): ParleyNode {
   };
 }
 
+export function setFlowEdgeLabel(
+  edge: ParleyEdge,
+  label: string | undefined,
+): ParleyEdge {
+  const updated = { ...edge };
+  if (label === undefined) {
+    delete updated.label;
+  } else {
+    updated.label = label;
+  }
+  updated.labelShowBg = label !== undefined && label.trim().length > 0;
+  updated.labelStyle = { fill: "var(--color-text-primary)" };
+  updated.labelBgStyle = { fill: "var(--color-surface-panel)" };
+  updated.labelBgPadding = [4, 2];
+  updated.labelBgBorderRadius = 2;
+  return updated;
+}
+
+export function setFlowEdgeColor(
+  edge: ParleyEdge,
+  token: string | undefined,
+): ParleyEdge {
+  const data = { ...edge.data };
+  const style = { ...edge.style };
+  if (token === undefined) {
+    delete data.colorToken;
+  } else {
+    data.colorToken = token;
+  }
+
+  const stroke = colorForToken(token);
+  if (stroke === undefined) {
+    delete style.stroke;
+  } else {
+    style.stroke = stroke;
+  }
+  return { ...edge, data, style };
+}
+
 function toFlowEdge(edge: DiagramEdge): ParleyEdge {
-  const flowEdge: ParleyEdge = {
+  let flowEdge: ParleyEdge = {
     id: edge.id,
     source: edge.source,
     target: edge.target,
   };
   if (edge.label !== undefined) {
-    flowEdge.label = edge.label;
-    flowEdge.labelShowBg = true;
-    flowEdge.labelBgStyle = { fill: "var(--color-surface-panel)" };
-    flowEdge.labelBgPadding = [4, 2];
-    flowEdge.labelBgBorderRadius = 2;
+    flowEdge = setFlowEdgeLabel(flowEdge, edge.label);
   }
   if (edge.colorToken !== undefined) {
-    flowEdge.data = { colorToken: edge.colorToken };
-    const stroke = colorForToken(edge.colorToken);
-    if (stroke !== undefined) {
-      flowEdge.style = { stroke };
-    }
+    flowEdge = setFlowEdgeColor(flowEdge, edge.colorToken);
   }
   return flowEdge;
 }

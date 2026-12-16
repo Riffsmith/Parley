@@ -24,6 +24,7 @@ import type { ApiError } from "../api/client.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { FormAlert } from "../components/FormAlert.tsx";
 import { Spinner } from "../components/Spinner.tsx";
+import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
 import {
   createEdgeId,
@@ -33,6 +34,7 @@ import {
   removeElements,
   toDocument,
   toFlow,
+  type FlowDiagram,
   type ParleyEdge,
   type ParleyNode,
 } from "../diagrams/document.ts";
@@ -42,6 +44,12 @@ import {
   isSaveRetryable,
   saveFailureMessage,
 } from "../diagrams/presentation.ts";
+import {
+  diagramSelection,
+  editDiagramProperty,
+  type PropertyEdit,
+  type PropertyTarget,
+} from "../diagrams/properties.ts";
 import {
   appendStencil,
   stencilLimitReached,
@@ -101,6 +109,8 @@ export function DiagramEditorPage({
   const { getWorkspace, getDiagram, saveDiagram } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const propertiesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const propertyLabelRef = useRef<HTMLTextAreaElement>(null);
   const activeRef = useRef(false);
   const savingRef = useRef(false);
   const saveAbortRef = useRef<AbortController | null>(null);
@@ -112,8 +122,8 @@ export function DiagramEditorPage({
   const [diagramName, setDiagramName] = useState("");
   const [diagramUpdatedAt, setDiagramUpdatedAt] = useState("");
   const [baseline, setBaseline] = useState<DiagramDocument | null>(null);
-  const [nodes, setNodes] = useState<ParleyNode[]>([]);
-  const [edges, setEdges] = useState<ParleyEdge[]>([]);
+  const [draft, setDraft] = useState<FlowDiagram>({ nodes: [], edges: [] });
+  const { nodes, edges } = draft;
   const [flow, setFlow] = useState<ReactFlowInstance<
     ParleyNode,
     ParleyEdge
@@ -144,8 +154,7 @@ export function DiagramEditorPage({
     setDiagramName("");
     setDiagramUpdatedAt("");
     setBaseline(null);
-    setNodes([]);
-    setEdges([]);
+    setDraft({ nodes: [], edges: [] });
     setSaving(false);
     savingRef.current = false;
     setSaveError(null);
@@ -189,8 +198,7 @@ export function DiagramEditorPage({
       setDiagramName(diagram.name);
       setDiagramUpdatedAt(diagram.updatedAt);
       setBaseline(diagram.document);
-      setNodes(flowDiagram.nodes);
-      setEdges(flowDiagram.edges);
+      setDraft(flowDiagram);
       setLoadState({ status: "ready" });
     });
 
@@ -216,9 +224,7 @@ export function DiagramEditorPage({
     draftDocument !== null &&
     !documentsEqual(draftDocument, baseline);
   const hasPendingWork = isDirty || saving;
-  const selectedCount =
-    nodes.filter((node) => node.selected).length +
-    edges.filter((edge) => edge.selected).length;
+  const selection = useMemo(() => diagramSelection(draft), [draft]);
 
   useEffect(() => {
     if (!hasPendingWork) {
@@ -428,8 +434,7 @@ export function DiagramEditorPage({
       setBaseline(committed.document);
       setDiagramName(committed.name);
       setDiagramUpdatedAt(committed.updatedAt);
-      setNodes(flowDiagram.nodes);
-      setEdges(flowDiagram.edges);
+      setDraft(flowDiagram);
       setSaveError(null);
       setConflict(null);
     } finally {
@@ -451,26 +456,27 @@ export function DiagramEditorPage({
         removedNodeIds.add(change.id);
       }
     }
-    setNodes((current) => applyNodeChanges(changes, current));
-    if (removedNodeIds.size > 0) {
-      // React Flow can emit the node removal and connected-edge removals as
-      // separate changes. Filtering here guarantees incident edges never
-      // outlive their node, however deletion was triggered.
-      setEdges((current) =>
-        current.filter(
-          (edge) =>
-            !removedNodeIds.has(edge.source) &&
-            !removedNodeIds.has(edge.target),
-        ),
-      );
-    }
+    // React Flow can emit node removal and connected-edge removal separately.
+    setDraft((current) => ({
+      nodes: applyNodeChanges(changes, current.nodes),
+      edges: removedNodeIds.size
+        ? current.edges.filter(
+            (edge) =>
+              !removedNodeIds.has(edge.source) &&
+              !removedNodeIds.has(edge.target),
+          )
+        : current.edges,
+    }));
   }
 
   function handleEdgesChange(changes: EdgeChange<ParleyEdge>[]): void {
     if (savingRef.current) {
       return;
     }
-    setEdges((current) => applyEdgeChanges(changes, current));
+    setDraft((current) => ({
+      ...current,
+      edges: applyEdgeChanges(changes, current.edges),
+    }));
   }
 
   function handleConnect(connection: Connection): void {
@@ -482,7 +488,10 @@ export function DiagramEditorPage({
       source: connection.source,
       target: connection.target,
     };
-    setEdges((current) => addEdge(edge, current));
+    setDraft((current) => ({
+      ...current,
+      edges: addEdge(edge, current.edges),
+    }));
   }
 
   function handleAddStencil(
@@ -512,7 +521,10 @@ export function DiagramEditorPage({
     setPlacementError(position === null);
     if (position !== null) {
       const id = createNodeId();
-      setNodes((current) => appendStencil(current, stencil, position, id));
+      setDraft((current) => ({
+        ...current,
+        nodes: appendStencil(current.nodes, stencil, position, id),
+      }));
     }
   }
 
@@ -529,9 +541,29 @@ export function DiagramEditorPage({
     if (nodeIds.size === 0 && edgeIds.size === 0) {
       return;
     }
-    const remaining = removeElements(nodes, edges, nodeIds, edgeIds);
-    setNodes(remaining.nodes);
-    setEdges(remaining.edges);
+    setDraft((current) =>
+      removeElements(current.nodes, current.edges, nodeIds, edgeIds),
+    );
+  }
+
+  function handlePropertyEdit(
+    target: PropertyTarget,
+    edit: PropertyEdit,
+  ): void {
+    if (!savingRef.current) {
+      setDraft((current) => editDiagramProperty(current, target, edit));
+    }
+  }
+
+  function focusProperties(): void {
+    const label = propertyLabelRef.current;
+    if (!savingRef.current && label) {
+      label.focus();
+      const end = label.value.length;
+      label.setSelectionRange(end, end);
+    } else {
+      propertiesHeadingRef.current?.focus();
+    }
   }
 
   function handleBackClick(event: MouseEvent<HTMLAnchorElement>): void {
@@ -567,8 +599,7 @@ export function DiagramEditorPage({
       setBaseline(latest.document);
       setDiagramName(latest.name);
       setDiagramUpdatedAt(latest.updatedAt);
-      setNodes(flowDiagram.nodes);
-      setEdges(flowDiagram.edges);
+      setDraft(flowDiagram);
       setConflict(null);
       setSaveError(null);
       setConfirmAction(null);
@@ -728,7 +759,7 @@ export function DiagramEditorPage({
           <button
             type="button"
             onClick={handleDeleteSelected}
-            disabled={editingLocked || selectedCount === 0}
+            disabled={editingLocked || selection.kind === "none"}
             className="parley-button parley-button--secondary parley-button--auto"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -886,55 +917,77 @@ export function DiagramEditorPage({
         </div>
       </div>
 
-      <div
-        ref={canvasRef}
-        className="relative mt-3 min-h-[480px] flex-1 overflow-hidden rounded-panel border border-border-subtle bg-surface-app"
-      >
-        <ReactFlow<ParleyNode, ParleyEdge>
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onConnect={handleConnect}
-          onInit={setFlow}
-          className="parley-flow"
-          aria-label="Diagram canvas"
-          aria-describedby="diagram-canvas-help"
-          fitView
-          fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
-          minZoom={0.2}
-          maxZoom={2}
-          nodesDraggable={!editingLocked}
-          nodesConnectable={!editingLocked}
-          elementsSelectable={!editingLocked}
-          edgesReconnectable={false}
-          deleteKeyCode={editingLocked ? null : ["Backspace", "Delete"]}
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1}
-            color="var(--color-border-subtle)"
-          />
-          <Controls showInteractive={false} position="bottom-left" />
-        </ReactFlow>
-        {nodes.length === 0 ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-            <p className="max-w-[360px] rounded-panel border border-border-subtle bg-surface-panel px-4 py-3 text-center text-body text-text-secondary">
-              Choose an element from the palette to start this diagram.
-            </p>
+      <div className="mt-3 grid min-w-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_15rem]">
+        <div className="flex min-w-0 flex-col">
+          <div
+            ref={canvasRef}
+            role="group"
+            aria-label="Canvas editing area"
+            aria-describedby="diagram-canvas-help"
+            tabIndex={-1}
+            onKeyDown={(event) => {
+              if (event.key === "F2") {
+                event.preventDefault();
+                focusProperties();
+              }
+            }}
+            className="relative min-h-[480px] flex-1 overflow-hidden rounded-panel border border-border-subtle bg-surface-app focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <ReactFlow<ParleyNode, ParleyEdge>
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              onNodesChange={handleNodesChange}
+              onEdgesChange={handleEdgesChange}
+              onConnect={handleConnect}
+              onInit={setFlow}
+              className="parley-flow"
+              aria-label="Diagram canvas"
+              aria-describedby="diagram-canvas-help"
+              fitView
+              fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
+              minZoom={0.2}
+              maxZoom={2}
+              nodesDraggable={!editingLocked}
+              nodesConnectable={!editingLocked}
+              elementsSelectable={!editingLocked}
+              edgesReconnectable={false}
+              deleteKeyCode={editingLocked ? null : ["Backspace", "Delete"]}
+            >
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={20}
+                size={1}
+                color="var(--color-border-subtle)"
+              />
+              <Controls showInteractive={false} position="bottom-left" />
+            </ReactFlow>
+            {nodes.length === 0 ? (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+                <p className="max-w-[360px] rounded-panel border border-border-subtle bg-surface-panel px-4 py-3 text-center text-body text-text-secondary">
+                  Choose an element from the palette to start this diagram.
+                </p>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
 
-      <p
-        id="diagram-canvas-help"
-        className="mt-2 text-helper text-text-secondary"
-      >
-        Drag to move. Drag from a node handle to connect. Select an element and
-        press Delete to remove it.
-      </p>
+          <p
+            id="diagram-canvas-help"
+            className="mt-2 text-helper text-text-secondary"
+          >
+            Drag to move. Drag from a node handle to connect. Select an element
+            and press Delete to remove it or F2 to edit its properties.
+          </p>
+        </div>
+        <DiagramProperties
+          selection={selection}
+          locked={editingLocked}
+          headingRef={propertiesHeadingRef}
+          labelRef={propertyLabelRef}
+          onEdit={handlePropertyEdit}
+          onReturn={() => canvasRef.current?.focus()}
+        />
+      </div>
 
       <ConfirmDialog
         open={confirmAction !== null}

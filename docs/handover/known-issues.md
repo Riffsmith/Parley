@@ -28,3 +28,7 @@
 - The owner accepted the populated diagram and confirmed Enter placement after starting Tab navigation from the diagram heading. Forward Tab from the canvas did not reach the earlier palette buttons, and clicking blank space around the palette did not establish a useful starting point. At high zoom on a pane narrower than the scaled stencil, placement starts inside the pane and the footprint can clip. Fit view or zoom out to show the whole element.
 - The 500-node limit applies across all stencil choices. Multiple quick additions use a repeating bounded offset, so move items apart when building a topology in one area.
 - Current work began on clean `main` at `40ee0d6`, tracking `origin/main`. No mixed owner/session paths were found. See the [latest report](latest-session-report.md) for the owner pass and exact Git paths.
+
+## S4B verification notes
+
+- An empty node label retains the S4A stencil-name display fallback. The inspector shows the stored empty value. Clearing a connection label removes its optional field. Text nodes have no rendered color control, and unrelated edits retain any stored token.

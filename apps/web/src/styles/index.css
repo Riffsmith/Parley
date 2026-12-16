@@ -280,17 +280,6 @@
     background: var(--color-accent);
   }
 
-  .parley-flow .react-flow__edge-path {
-    stroke: var(--color-border-control);
-    stroke-width: 1.5;
-  }
-
-  .parley-flow .react-flow__edge.selected .react-flow__edge-path,
-  .parley-flow .react-flow__edge:focus .react-flow__edge-path {
-    stroke: var(--color-accent);
-    stroke-width: 2;
-  }
-
   .parley-flow .react-flow__controls {
     overflow: hidden;
     border: 1px solid var(--color-border-subtle);
@@ -316,6 +305,23 @@
   .parley-flow .react-flow__attribution a {
     color: var(--color-text-secondary);
   }
+}
+
+/* React Flow's own edge rules are unlayered. Keep the canvas overrides
+   alongside them so selection and focus are visible on colored edges. */
+.parley-flow .react-flow__edge-path {
+  stroke: var(--color-border-control);
+  stroke-width: 1.5;
+}
+
+.parley-flow .react-flow__edge.selected .react-flow__edge-path,
+.parley-flow .react-flow__edge:focus .react-flow__edge-path {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+
+.parley-flow .react-flow__edge:focus-visible .react-flow__edge-path {
+  filter: drop-shadow(0 0 2px var(--color-accent));
 }
 
 @media (prefers-reduced-motion: reduce) {

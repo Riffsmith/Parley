@@ -1,0 +1,115 @@
+import { diagramLimits, type DiagramShapeVariant } from "@parley/shared";
+import {
+  setFlowEdgeColor,
+  setFlowEdgeLabel,
+  type FlowDiagram,
+  type ParleyEdge,
+  type ParleyNode,
+} from "./document.ts";
+
+export const propertyColors = {
+  "": "Default",
+  accent: "Blue",
+  success: "Green",
+  warning: "Amber",
+  danger: "Red",
+  "text-secondary": "Slate",
+} as const;
+
+type Selection =
+  | { kind: "node"; element: ParleyNode }
+  | { kind: "edge"; element: ParleyEdge }
+  | { kind: "none" }
+  | { kind: "multiple" };
+
+export function diagramSelection({ nodes, edges }: FlowDiagram): Selection {
+  const selectedNodes = nodes.filter((node) => node.selected);
+  const selectedEdges = edges.filter((edge) => edge.selected);
+  const count = selectedNodes.length + selectedEdges.length;
+  if (count !== 1) {
+    return { kind: count === 0 ? "none" : "multiple" };
+  }
+  const [node] = selectedNodes;
+  const [edge] = selectedEdges;
+  if (node) {
+    return { kind: "node", element: node };
+  }
+  return edge ? { kind: "edge", element: edge } : { kind: "none" };
+}
+
+export type PropertyTarget = { kind: "node" | "edge"; id: string };
+export type PropertyEdit =
+  | { field: "label" | "color"; value: string }
+  | { field: "shape"; value: DiagramShapeVariant };
+
+export function editDiagramProperty(
+  draft: FlowDiagram,
+  target: PropertyTarget,
+  edit: PropertyEdit,
+): FlowDiagram {
+  const selection = diagramSelection(draft);
+  if (selection.kind !== target.kind || selection.element.id !== target.id) {
+    return draft;
+  }
+  if (
+    (edit.field === "label" &&
+      edit.value.length > diagramLimits.labelMaxLength) ||
+    (edit.field === "color" && !Object.hasOwn(propertyColors, edit.value))
+  ) {
+    return draft;
+  }
+
+  if (selection.kind === "node") {
+    const node = selection.element;
+    const data = { ...node.data };
+    switch (edit.field) {
+      case "label":
+        data.label = edit.value;
+        break;
+      case "shape":
+        if (data.nodeType !== "shape") {
+          return draft;
+        }
+        data.shape = edit.value;
+        break;
+      case "color":
+        if (data.nodeType === "text") {
+          return draft;
+        }
+        if (edit.value === "") {
+          delete data.colorToken;
+        } else {
+          data.colorToken = edit.value;
+        }
+        break;
+    }
+    return {
+      ...draft,
+      nodes: draft.nodes.map((item) =>
+        item.id === node.id ? { ...node, data } : item,
+      ),
+    };
+  }
+
+  if (edit.field === "shape") {
+    return draft;
+  }
+  const edge = selection.element;
+  const updated =
+    edit.field === "label"
+      ? setFlowEdgeLabel(edge, edit.value === "" ? undefined : edit.value)
+      : setFlowEdgeColor(edge, edit.value === "" ? undefined : edit.value);
+  return {
+    ...draft,
+    edges: draft.edges.map((item) => (item.id === edge.id ? updated : item)),
+  };
+}
+
+export function keepDeletionInInspector(event: {
+  key: string;
+  stopPropagation: () => void;
+}): void {
+  if (event.key === "Backspace" || event.key === "Delete") {
+    event.stopPropagation();
+  }
+}

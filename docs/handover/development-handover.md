@@ -1,6 +1,6 @@
 # Development handover
 
-S1 database foundation and authentication are ACCEPTED. S2A (workspace, membership and diagram backend), S2B (application shell and workspace dashboard), S2C (workspace interior, membership and diagram interfaces) and the parent S2 are ACCEPTED. S3A (authoritative validated, version-checked diagram document save API) and S3B (basic React Flow canvas with persistent editing) are ACCEPTED; the parent S3 is therefore ACCEPTED. S4A is ACCEPTED. Parent S4 is IN_PROGRESS. Read the [latest report](latest-session-report.md) for current evidence, owner acceptance steps and Git commands.
+S1 database foundation and authentication are ACCEPTED. S2A (workspace, membership and diagram backend), S2B (application shell and workspace dashboard), S2C (workspace interior, membership and diagram interfaces) and the parent S2 are ACCEPTED. S3A (authoritative validated, version-checked diagram document save API) and S3B (basic React Flow canvas with persistent editing) are ACCEPTED; the parent S3 is therefore ACCEPTED. S4A, S4B, and the parent S4 are ACCEPTED. Day 1 is complete. S5 requires separate authorization. Read the [latest report](latest-session-report.md) for current evidence, owner acceptance steps and Git commands.
 
 ## What exists now
 
@@ -40,6 +40,10 @@ S3B is ACCEPTED, and the parent S3 is therefore ACCEPTED. A read-only UI design 
 
 - `apps/web/src/diagrams/stencils.ts` owns the typed names, existing persisted type/variant values, default labels and glyphs. Its insertion helper creates an ordinary controlled node through `document.ts`, and enforces the shared node limit even in a queued update. These defaults apply at creation.
 - `DiagramEditorPage.tsx` owns the palette, React Flow coordinate conversion, controlled draft and save/conflict lifecycle. Placement uses the current pane bounds and pan/zoom, with a bounded offset. IDs come from the existing generator. Selection, viewport and dimensions stay outside v1.
-- `ParleyCanvasNode.tsx` reads draft data to draw device glyphs, shapes and text with stable connection handles. S4B should update the selected draft node or edge by ID and use the existing comparison, validation and explicit save path. It can use the stencil names for display while preserving the element’s current label and color token. Inspector form state belongs outside the adapter and persisted document.
+- `ParleyCanvasNode.tsx` reads draft data to draw device glyphs, shapes and text with stable connection handles. S4B uses this existing renderer and updates selected draft elements by ID. The Properties panel reads the same draft as the canvas and explicit Save.
 
-S4A passed 159 tests in 17 files, including real PostgreSQL, plus typecheck, lint, formatting, build and diff whitespace checks. The owner confirmed save and reload and keyboard placement from the diagram header. See the [latest report](latest-session-report.md) for the tab-order caveat. S4B requires separate authorization.
+S4A passed 159 tests in 17 files, including real PostgreSQL, plus typecheck, lint, formatting, build and diff whitespace checks. The owner confirmed save and reload and keyboard placement from the diagram header. The palette precedes the canvas in tab order. S4B adds F2 from the canvas and a Back to canvas button in Properties.
+
+## S4B owner acceptance
+
+The Properties panel edits labels, generic shape variants, node borders and connection strokes through the existing v1 draft. A stale property event is ignored unless its element is still the only selected element. Unknown color tokens are preserved during unrelated edits. The ordered save and navigation behavior remains the S3B behavior. The full suite passed 171 tests in 18 files with isolated PostgreSQL, including 12 new property tests. The owner reported that the browser pass worked as intended and provided the Saved version 3 screenshot. The owner confirmed the adjusted F2 caret position by appending a character to the label and sharing a screenshot of the resulting draft. See the [latest report](latest-session-report.md).
