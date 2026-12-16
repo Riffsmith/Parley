@@ -1,6 +1,6 @@
 # api contracts
 
-Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Planned for later: under diagrams `/threads` with nested replies/resolution, `/revisions` and comparison, and `/decisions`. S5 realtime operations must reuse the S3A validation and locked-write service; finalize their protocol in S5. Finalize those route schemas in their owning session.
+Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Planned for later: under diagrams `/threads` with nested replies/resolution, `/revisions` and comparison, and `/decisions`. Finalize those route schemas in their owning session.
 
 ## Implemented S1 contracts
 
@@ -53,7 +53,13 @@ No diagram mutation exists in S2A; S3A adds the single version-checked save belo
 - `409 VERSION_CONFLICT` with `"This diagram changed since you loaded it. Reload and try again."` when `document.version` is stale. The transaction rolls back and the newer document is unchanged.
 - Concurrent saves using the same expected version cannot both succeed: the row lock serializes them and the later transaction observes the incremented version.
 
-The save transaction is the authoritative write path. S5 realtime operations must extend or reuse the same validation and locked persist service rather than writing diagram JSONB directly.
+The save transaction is the authoritative write path. S5 realtime operations reuse the same validation and locked persist service rather than writing diagram JSONB directly.
+
+## Implemented S5B realtime contract
+
+`GET /ws` upgrades to an authenticated WebSocket when the upgrade `Origin` exactly matches `APP_ORIGIN` and the `parley_session` cookie resolves to a live session. Rejected upgrades return the HTTP error envelope (`403 FORBIDDEN_ORIGIN` or `401 UNAUTHENTICATED`) without opening a socket. The transport is outside `/api/`, so the `/api/` unsafe-method JSON/origin hook does not apply; the upgrade performs its own exact origin and cookie checks.
+
+The wire messages, error codes, frame bound (64 KiB), session rechecks, per-diagram ordering, replay behaviour, HTTP PUT version-gap exposure and resync rules are defined in the [realtime protocol](realtime-protocol.md). Message types are shared in `packages/shared/src/index.ts`.
 
 ## Cross-cutting rules (S1)
 
@@ -62,3 +68,7 @@ The save transaction is the authoritative write path. S5 realtime operations mus
 - Login and registration are rate limited to 20 attempts per 60 seconds per IP per endpoint in-process; `429` includes `Retry-After: 60`.
 - Protected routes use the reusable `createRequireAuth` guard, which populates `request.authUser` and returns `401 UNAUTHENTICATED`. Resource membership/authorization is a separate layer implemented in S2A (`apps/api/src/access/resource-access.ts`); supplied IDs never grant access.
 - Require exact `APP_ORIGIN` and JSON for unsafe browser requests (including auth), reject missing origin and avoid wildcard CORS. Authorize every nested ID against its parent.
+
+## Internal operation service
+
+S5A provides `applyDiagramOperation` for trusted backend callers. The [operation contract](realtime-protocol.md#operation-persistence-contract) defines the input and receipt. HTTP PUT retains its expected-version rule across operation writes and uses the same locked persistence function. S5B calls this service for every socket operation and never writes diagram JSONB directly.

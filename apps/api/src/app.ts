@@ -1,4 +1,5 @@
 import cookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
 import Fastify, { type FastifyError } from "fastify";
 import type { AppConfig } from "./config.ts";
 import type { Database } from "./db/client.ts";
@@ -6,7 +7,16 @@ import { createOriginGuard } from "./auth/guards.ts";
 import { registerAuthRoutes } from "./auth/routes.ts";
 import { registerDiagramRoutes } from "./diagrams/routes.ts";
 import { errorBody } from "./errors.ts";
+import { REALTIME_MAX_FRAME_BYTES } from "./realtime/protocol.ts";
+import { DiagramRoomHub } from "./realtime/rooms.ts";
+import { registerRealtimeRoutes } from "./realtime/routes.ts";
 import { registerWorkspaceRoutes } from "./workspaces/routes.ts";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    realtimeHub: DiagramRoomHub;
+  }
+}
 
 export type CreateAppOptions = {
   config: AppConfig;
@@ -15,9 +25,17 @@ export type CreateAppOptions = {
 
 export function createApp({ config, database }: CreateAppOptions) {
   const app = Fastify({ logger: false });
+  const realtimeHub = new DiagramRoomHub();
 
   app.decorateRequest("authUser", null);
+  app.decorate("realtimeHub", realtimeHub);
   app.register(cookie);
+  // Register before routes so the upgrade handler intercepts /ws. The frame
+  // bound is a transport limit; message shape and operation rules are checked
+  // after a frame is accepted.
+  app.register(websocket, {
+    options: { maxPayload: REALTIME_MAX_FRAME_BYTES },
+  });
 
   app.addHook("onRequest", createOriginGuard(config));
 
@@ -61,6 +79,19 @@ export function createApp({ config, database }: CreateAppOptions) {
   registerAuthRoutes(app, { config, database });
   registerWorkspaceRoutes(app, { config, database });
   registerDiagramRoutes(app, { config, database });
+  // The websocket plugin must load before its route is added so the route is
+  // registered as an upgrade endpoint rather than a plain HTTP handler.
+  app.register(async (instance) => {
+    registerRealtimeRoutes(instance, {
+      config,
+      database,
+      hub: realtimeHub,
+    });
+  });
+
+  app.addHook("onClose", async () => {
+    realtimeHub.closeAll();
+  });
 
   return app;
 }

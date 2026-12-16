@@ -22,3 +22,5 @@ Date: 2026-12-15
 **Reconsider when.** Document sizes or write contention exceed prototype needs.
 
 **Related.** [Technical contract](../architecture/diagram-document.md).
+
+**Implementation notes (S5A).** Migration `0002_diagram_operation_receipts.sql` adds one table with a composite primary key of diagram, actor and operation ID. The shared row-lock transaction checks membership after obtaining the lock, validates the resulting document and advances both versions. A new operation inserts its receipt in that same transaction. Replay reads the receipt under the same diagram lock and returns its original version after the transaction completes.

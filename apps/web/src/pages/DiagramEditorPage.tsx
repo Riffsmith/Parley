@@ -1,11 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { AlertTriangle, ArrowLeft, Save, Trash2 } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
+import { AlertTriangle, ArrowLeft, Trash2 } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
   Controls,
   ReactFlow,
-  addEdge,
   applyEdgeChanges,
   applyNodeChanges,
   type Connection,
@@ -16,42 +22,46 @@ import {
 } from "@xyflow/react";
 import {
   diagramLimits,
-  type DiagramDetail,
   type DiagramDocument,
+  type Participant,
   type WorkspaceSummary,
 } from "@parley/shared";
 import type { ApiError } from "../api/client.ts";
+import { useAuth } from "../auth/AuthContext.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { FormAlert } from "../components/FormAlert.tsx";
-import { Spinner } from "../components/Spinner.tsx";
+import {
+  ParticipantList,
+  PresenceCursors,
+  presenceColor,
+} from "../diagrams/DiagramPresence.tsx";
 import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
 import {
   createEdgeId,
   createNodeId,
-  documentValidationMessage,
-  documentsEqual,
-  removeElements,
-  toDocument,
   toFlow,
   type FlowDiagram,
   type ParleyEdge,
   type ParleyNode,
 } from "../diagrams/document.ts";
 import {
-  conflictRefetchFailureMessage,
-  isConflictError,
-  isSaveRetryable,
-  saveFailureMessage,
-} from "../diagrams/presentation.ts";
+  deletionIntents,
+  edgeCreateIntent,
+  edgePropertyIntent,
+  moveIntents,
+  nodeCreateIntent,
+  nodePropertyIntent,
+} from "../diagrams/intents.ts";
+import { LiveDiagramEditor } from "../diagrams/liveEditor.ts";
+import { describeLiveStatus } from "../diagrams/livePresentation.ts";
 import {
   diagramSelection,
-  editDiagramProperty,
   type PropertyEdit,
   type PropertyTarget,
 } from "../diagrams/properties.ts";
 import {
-  appendStencil,
+  createStencilNode,
   stencilLimitReached,
   stencilPlacement,
   stencils,
@@ -76,27 +86,50 @@ type LoadState =
       error: ApiError;
     };
 
-type ConflictState = {
-  latest: DiagramDetail | null;
-  refetchStatus: "loading" | "ready" | "error";
-  refetchError: ApiError | null;
-  dismissed: boolean;
-};
-
-type ConfirmAction = "exit" | "reload" | null;
-
-function saveErrorDetail(error: ApiError): string {
-  const base = saveFailureMessage(error);
-  const firstFieldError = error.fieldErrors
-    ? Object.values(error.fieldErrors)[0]
-    : undefined;
-  return firstFieldError ? `${base} ${firstFieldError}` : base;
+function mergeDocumentIntoFlow(
+  document: DiagramDocument,
+  current: FlowDiagram,
+): FlowDiagram {
+  const previousNodes = new Map(current.nodes.map((node) => [node.id, node]));
+  const previousEdges = new Map(current.edges.map((edge) => [edge.id, edge]));
+  const next = toFlow(document);
+  return {
+    nodes: next.nodes.map((node) => {
+      const previous = previousNodes.get(node.id);
+      if (!previous) {
+        return node;
+      }
+      return {
+        ...node,
+        ...(previous.selected === undefined
+          ? {}
+          : { selected: previous.selected }),
+        ...(previous.measured === undefined
+          ? {}
+          : { measured: previous.measured }),
+        ...(previous.dragging
+          ? { position: previous.position, dragging: true }
+          : {}),
+      };
+    }),
+    edges: next.edges.map((edge) => {
+      const previous = previousEdges.get(edge.id);
+      return previous
+        ? {
+            ...edge,
+            ...(previous.selected === undefined
+              ? {}
+              : { selected: previous.selected }),
+          }
+        : edge;
+    }),
+  };
 }
 
 /**
- * The diagram editor. It loads the authoritative stored document before
- * enabling edits, keeps all React Flow-only state local, and saves only the
- * exact v1 document explicitly through the S3A PUT contract.
+ * The diagram editor. The realtime socket is the only graph write path: HTTP
+ * provides workspace/diagram metadata, while the authoritative graph and
+ * version come from the authorized socket snapshot and broadcasts.
  */
 export function DiagramEditorPage({
   workspaceId,
@@ -105,46 +138,106 @@ export function DiagramEditorPage({
   workspaceId: string;
   diagramId: string;
 }) {
+  const auth = useAuth();
   const { navigate, route, setNavigationGuard } = useRouter();
-  const { getWorkspace, getDiagram, saveDiagram } = useWorkspaces();
+  const { getWorkspace, getDiagram } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const propertiesHeadingRef = useRef<HTMLHeadingElement>(null);
   const propertyLabelRef = useRef<HTMLTextAreaElement>(null);
   const activeRef = useRef(false);
-  const savingRef = useRef(false);
-  const saveAbortRef = useRef<AbortController | null>(null);
-  const conflictAbortRef = useRef<AbortController | null>(null);
+  const controllerRef = useRef<LiveDiagramEditor | null>(null);
+  const activeUserIdRef = useRef<string | null>(auth.user?.id ?? null);
 
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [reloadGeneration, setReloadGeneration] = useState(0);
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null);
   const [diagramName, setDiagramName] = useState("");
   const [diagramUpdatedAt, setDiagramUpdatedAt] = useState("");
-  const [baseline, setBaseline] = useState<DiagramDocument | null>(null);
-  const [draft, setDraft] = useState<FlowDiagram>({ nodes: [], edges: [] });
-  const { nodes, edges } = draft;
+  const [live, setLive] = useState<ReturnType<
+    LiveDiagramEditor["getSnapshot"]
+  > | null>(null);
+  const [presence, setPresence] = useState<{
+    scope: string;
+    participants: readonly Participant[];
+    selfConnectionId: string | null;
+  } | null>(null);
+  const scope = JSON.stringify([workspaceId, diagramId, auth.user?.id]);
+  const participants = useMemo(
+    () => (presence?.scope === scope ? presence.participants : []),
+    [presence, scope],
+  );
+  const peers = useMemo(
+    () =>
+      participants.filter(
+        (participant) =>
+          participant.connectionId !== presence?.selfConnectionId,
+      ),
+    [participants, presence?.selfConnectionId],
+  );
+
+  const [flowDraft, setFlowDraft] = useState<FlowDiagram>({
+    nodes: [],
+    edges: [],
+  });
   const [flow, setFlow] = useState<ReactFlowInstance<
     ParleyNode,
     ParleyEdge
   > | null>(null);
   const [placementError, setPlacementError] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<ApiError | null>(null);
-  const [conflict, setConflict] = useState<ConflictState | null>(null);
-  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  const [propertyDraftDirty, setPropertyDraftDirty] = useState(false);
+  const [confirmExit, setConfirmExit] = useState(false);
   const [pendingExitPath, setPendingExitPath] = useState<RoutePath | null>(
     null,
   );
+  const { nodes, edges } = flowDraft;
 
   useEffect(() => {
     activeRef.current = true;
     return () => {
       activeRef.current = false;
-      saveAbortRef.current?.abort();
-      conflictAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    activeUserIdRef.current = auth.user?.id ?? null;
+  }, [auth.user?.id]);
+
+  useEffect(() => {
+    const userId = auth.user?.id;
+    if (!userId) {
+      return;
+    }
+    const controller = new LiveDiagramEditor({
+      workspaceId,
+      diagramId,
+      userId,
+      getActiveUserId: () => activeUserIdRef.current,
+      onSessionExpired: auth.expireSession,
+    });
+    controllerRef.current = controller;
+    const unsubscribe = controller.subscribe((snapshot) => {
+      if (activeRef.current) {
+        setLive(snapshot);
+      }
+    });
+    const unsubscribePresence = controller.subscribePresence(
+      (participants, selfConnectionId) => {
+        setPresence({ scope, participants, selfConnectionId });
+      },
+    );
+    setPresence(null);
+    setLive(controller.getSnapshot());
+    controller.start();
+    return () => {
+      unsubscribe();
+      unsubscribePresence();
+      controller.stop();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+    };
+  }, [workspaceId, diagramId, auth.user?.id, auth.expireSession, scope]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -153,13 +246,9 @@ export function DiagramEditorPage({
     setWorkspace(null);
     setDiagramName("");
     setDiagramUpdatedAt("");
-    setBaseline(null);
-    setDraft({ nodes: [], edges: [] });
-    setSaving(false);
-    savingRef.current = false;
-    setSaveError(null);
-    setConflict(null);
-    setConfirmAction(null);
+    setPlacementError(false);
+    setPropertyDraftDirty(false);
+    setConfirmExit(false);
     setPendingExitPath(null);
 
     void Promise.all([
@@ -192,13 +281,12 @@ export function DiagramEditorPage({
         return;
       }
 
+      // HTTP supplies metadata only. The authoritative graph and version come
+      // from the socket snapshot and are never seeded from this response.
       const diagram = diagramResult.data;
-      const flowDiagram = toFlow(diagram.document);
       setWorkspace(workspaceResult.data);
       setDiagramName(diagram.name);
       setDiagramUpdatedAt(diagram.updatedAt);
-      setBaseline(diagram.document);
-      setDraft(flowDiagram);
       setLoadState({ status: "ready" });
     });
 
@@ -214,17 +302,41 @@ export function DiagramEditorPage({
     }
   }, [loadState.status]);
 
-  const draftDocument = useMemo(
-    () =>
-      baseline === null ? null : toDocument(nodes, edges, baseline.version),
-    [nodes, edges, baseline],
+  const liveDocument = live?.document ?? null;
+  const documentKey = useMemo(
+    () => (liveDocument ? JSON.stringify(liveDocument) : ""),
+    [liveDocument],
   );
-  const isDirty =
-    baseline !== null &&
-    draftDocument !== null &&
-    !documentsEqual(draftDocument, baseline);
-  const hasPendingWork = isDirty || saving;
-  const selection = useMemo(() => diagramSelection(draft), [draft]);
+
+  useEffect(() => {
+    if (!liveDocument) {
+      setFlowDraft((current) =>
+        current.nodes.length === 0 && current.edges.length === 0
+          ? current
+          : { nodes: [], edges: [] },
+      );
+      return;
+    }
+    setFlowDraft((current) => mergeDocumentIntoFlow(liveDocument, current));
+    // documentKey tracks the serialized draft; liveDocument is the matching
+    // value for this key.
+  }, [documentKey]);
+
+  useEffect(() => {
+    if (!liveDocument) {
+      setFlow(null);
+    }
+  }, [liveDocument]);
+
+  const canEdit = live?.canEdit ?? false;
+  const confirmedDocument = live?.confirmed?.document ?? null;
+  const editingLocked = !canEdit;
+  const status = describeLiveStatus(live);
+  const selection = useMemo(() => diagramSelection(flowDraft), [flowDraft]);
+  const hasPendingWork =
+    (live?.pendingCount ?? 0) > 0 ||
+    (live?.recoveryUnconfirmedCount ?? 0) > 0 ||
+    propertyDraftDirty;
 
   useEffect(() => {
     if (!hasPendingWork) {
@@ -249,13 +361,11 @@ export function DiagramEditorPage({
         return true;
       }
       if (nextRoute.kind === "not-found") {
-        // Unknown history targets use the current workspace as the safe exit
-        // destination after confirmation, never a stale cancelled target.
         setPendingExitPath(null);
       } else {
         setPendingExitPath(nextRoute.path);
       }
-      setConfirmAction("exit");
+      setConfirmExit(true);
       return false;
     };
     setNavigationGuard(guard);
@@ -265,14 +375,12 @@ export function DiagramEditorPage({
   function requestExit(pathname: string): void {
     const matched = matchRoute(pathname);
     if (matched.kind === "not-found") {
-      // Only known internal routes are eligible for the discard dialog; an
-      // unknown path is left to the router's normal not-found handling.
       return;
     }
     const target = matched.path;
     if (hasPendingWork) {
       setPendingExitPath(target);
-      setConfirmAction("exit");
+      setConfirmExit(true);
       return;
     }
     navigate(target);
@@ -282,9 +390,6 @@ export function DiagramEditorPage({
     if (!hasPendingWork) {
       return;
     }
-    // Guard every in-app workspace link in the shell, not only this page's back
-    // link, while meaningful edits are pending. Page unload is covered by the
-    // beforeunload listener above.
     function onAnchorClick(event: Event): void {
       if (!(event instanceof globalThis.MouseEvent)) {
         return;
@@ -328,170 +433,192 @@ export function DiagramEditorPage({
     return () => document.removeEventListener("click", onAnchorClick, true);
   }, [hasPendingWork, navigate]);
 
-  async function refetchLatest(): Promise<void> {
-    conflictAbortRef.current?.abort();
-    const controller = new AbortController();
-    conflictAbortRef.current = controller;
-    setConflict((current) =>
-      current
-        ? {
-            ...current,
-            refetchStatus: "loading",
-            refetchError: null,
-          }
-        : current,
-    );
-
-    const result = await getDiagram(workspaceId, diagramId, controller.signal);
-    if (!activeRef.current) {
-      return;
-    }
-    if (!result.ok) {
-      if (result.error.status === 401) {
-        return;
-      }
-      setConflict((current) =>
-        current
-          ? {
-              ...current,
-              refetchStatus: "error",
-              refetchError: result.error,
-            }
-          : current,
-      );
-      return;
-    }
-
-    setConflict((current) =>
-      current
-        ? {
-            ...current,
-            latest: result.data,
-            refetchStatus: "ready",
-            refetchError: null,
-          }
-        : current,
-    );
-  }
-
-  async function handleSave(): Promise<void> {
-    if (
-      baseline === null ||
-      draftDocument === null ||
-      savingRef.current ||
-      conflict !== null ||
-      !isDirty
-    ) {
-      return;
-    }
-
-    const validation = documentValidationMessage(draftDocument);
-    if (validation !== null) {
-      setSaveError({
-        status: 400,
-        code: "CLIENT_VALIDATION",
-        message: validation,
+  const handlePresenceSelection = useCallback(
+    ({ nodes, edges }: { nodes: ParleyNode[]; edges: ParleyEdge[] }) => {
+      controllerRef.current?.updatePresence({
+        nodeIds: nodes.map((node) => node.id),
+        edgeIds: edges.map((edge) => edge.id),
       });
-      return;
-    }
+    },
+    [],
+  );
 
-    savingRef.current = true;
-    setSaving(true);
-    setSaveError(null);
-    const controller = new AbortController();
-    saveAbortRef.current = controller;
+  useEffect(() => {
+    const clearCursor = () =>
+      controllerRef.current?.updatePresence({ cursor: null });
+    window.addEventListener("blur", clearCursor);
+    return () => window.removeEventListener("blur", clearCursor);
+  }, []);
 
-    try {
-      const result = await saveDiagram(
-        workspaceId,
-        diagramId,
-        draftDocument,
-        controller.signal,
-      );
-      if (!activeRef.current) {
-        return;
+  const remoteSelection = useMemo(() => {
+    const nodeColors = new Map<string, string>();
+    const edgeColors = new Map<string, string>();
+    for (const peer of peers) {
+      const color = presenceColor(peer.userId);
+      for (const id of peer.nodeIds) {
+        nodeColors.set(id, color);
       }
-      if (!result.ok) {
-        if (result.error.status === 401) {
-          return;
-        }
-        if (isConflictError(result.error)) {
-          setConflict({
-            latest: null,
-            refetchStatus: "loading",
-            refetchError: null,
-            dismissed: false,
-          });
-          void refetchLatest();
-          return;
-        }
-        setSaveError(result.error);
-        return;
-      }
-
-      const committed = result.data;
-      const flowDiagram = toFlow(committed.document);
-      setBaseline(committed.document);
-      setDiagramName(committed.name);
-      setDiagramUpdatedAt(committed.updatedAt);
-      setDraft(flowDiagram);
-      setSaveError(null);
-      setConflict(null);
-    } finally {
-      savingRef.current = false;
-      saveAbortRef.current = null;
-      if (activeRef.current) {
-        setSaving(false);
+      for (const id of peer.edgeIds) {
+        edgeColors.set(id, color);
       }
     }
-  }
+    return { nodeColors, edgeColors };
+  }, [peers]);
+  const presentedNodes = useMemo(
+    () =>
+      nodes.map((node) => {
+        const color = remoteSelection.nodeColors.get(node.id);
+        return color
+          ? {
+              ...node,
+              style: { ...node.style, boxShadow: `0 0 0 3px ${color}` },
+            }
+          : node;
+      }),
+    [nodes, remoteSelection],
+  );
+  const presentedEdges = useMemo(
+    () =>
+      edges.map((edge) => {
+        const color = remoteSelection.edgeColors.get(edge.id);
+        return color
+          ? {
+              ...edge,
+              style: {
+                ...edge.style,
+                filter: `drop-shadow(0 0 2px ${color}) drop-shadow(0 0 2px ${color})`,
+              },
+            }
+          : edge;
+      }),
+    [edges, remoteSelection],
+  );
 
   function handleNodesChange(changes: NodeChange<ParleyNode>[]): void {
-    if (savingRef.current) {
+    const allowed = changes.filter((change) => {
+      if (change.type === "remove") {
+        return false;
+      }
+      if (change.type === "position" && !canEdit) {
+        return false;
+      }
+      return true;
+    });
+    if (allowed.length === 0) {
       return;
     }
-    const removedNodeIds = new Set<string>();
-    for (const change of changes) {
-      if (change.type === "remove") {
-        removedNodeIds.add(change.id);
-      }
-    }
-    // React Flow can emit node removal and connected-edge removal separately.
-    setDraft((current) => ({
-      nodes: applyNodeChanges(changes, current.nodes),
-      edges: removedNodeIds.size
-        ? current.edges.filter(
-            (edge) =>
-              !removedNodeIds.has(edge.source) &&
-              !removedNodeIds.has(edge.target),
-          )
-        : current.edges,
+    setFlowDraft((current) => ({
+      ...current,
+      nodes: applyNodeChanges(allowed, current.nodes),
     }));
   }
 
   function handleEdgesChange(changes: EdgeChange<ParleyEdge>[]): void {
-    if (savingRef.current) {
+    const allowed = changes.filter((change) => change.type !== "remove");
+    if (allowed.length === 0) {
       return;
     }
-    setDraft((current) => ({
+    setFlowDraft((current) => ({
       ...current,
-      edges: applyEdgeChanges(changes, current.edges),
+      edges: applyEdgeChanges(allowed, current.edges),
     }));
   }
 
   function handleConnect(connection: Connection): void {
-    if (savingRef.current) {
+    if (!canEdit || !controllerRef.current) {
       return;
     }
-    const edge: ParleyEdge = {
+    const edge = {
       id: createEdgeId(),
       source: connection.source,
       target: connection.target,
     };
-    setDraft((current) => ({
+    controllerRef.current.enqueue(edgeCreateIntent(edge));
+  }
+
+  function handleNodeDragStop(
+    _event: unknown,
+    node: ParleyNode,
+    draggedNodes: ParleyNode[],
+  ): void {
+    setFlowDraft((current) => ({
       ...current,
-      edges: addEdge(edge, current.edges),
+      nodes: current.nodes.map((item) =>
+        item.dragging ? { ...item, dragging: false } : item,
+      ),
     }));
+    if (!canEdit || !liveDocument || !controllerRef.current) {
+      return;
+    }
+    const moved = draggedNodes.length > 0 ? draggedNodes : [node];
+    const positions = new Map<string, { x: number; y: number }>();
+    for (const item of moved) {
+      positions.set(item.id, {
+        x: item.position.x,
+        y: item.position.y,
+      });
+    }
+    const intents = moveIntents(liveDocument.nodes, positions);
+    if (intents.length > 0) {
+      controllerRef.current.enqueueAll(intents);
+    }
+  }
+
+  function requestDeletion(
+    nodeIds: Iterable<string>,
+    edgeIds: Iterable<string>,
+  ): void {
+    if (!canEdit || !controllerRef.current) {
+      return;
+    }
+    const intents = deletionIntents(
+      flowDraft.nodes,
+      flowDraft.edges,
+      new Set(nodeIds),
+      new Set(edgeIds),
+    );
+    if (intents.length > 0) {
+      controllerRef.current.enqueueAll(intents);
+    }
+  }
+
+  function handleDeleteSelected(): void {
+    const nodeIds = new Set(
+      nodes.filter((node) => node.selected).map((node) => node.id),
+    );
+    const edgeIds = new Set(
+      edges.filter((edge) => edge.selected).map((edge) => edge.id),
+    );
+    if (nodeIds.size === 0 && edgeIds.size === 0) {
+      return;
+    }
+    requestDeletion(nodeIds, edgeIds);
+  }
+
+  async function handleBeforeDelete({
+    nodes: deletedNodes,
+    edges: deletedEdges,
+  }: {
+    nodes: ParleyNode[];
+    edges: ParleyEdge[];
+  }): Promise<boolean> {
+    if (!canEdit) {
+      return false;
+    }
+    const nodeIds = new Set(deletedNodes.map((node) => node.id));
+    const edgeIds = new Set(deletedEdges.map((edge) => edge.id));
+    for (const item of flowDraft.nodes) {
+      if (item.selected) {
+        nodeIds.add(item.id);
+      }
+    }
+    for (const item of flowDraft.edges) {
+      if (item.selected) {
+        edgeIds.add(item.id);
+      }
+    }
+    requestDeletion(nodeIds, edgeIds);
+    return false;
   }
 
   function handleAddStencil(
@@ -499,10 +626,11 @@ export function DiagramEditorPage({
   ): void {
     const canvas = canvasRef.current;
     if (
-      savingRef.current ||
+      !canEdit ||
+      !controllerRef.current ||
       !flow?.viewportInitialized ||
       !canvas ||
-      stencilLimitReached(nodes.length)
+      stencilLimitReached(liveDocument?.nodes.length ?? 0)
     ) {
       return;
     }
@@ -515,49 +643,38 @@ export function DiagramEditorPage({
         height: canvas.clientHeight,
       },
       flow.getZoom(),
-      nodes.length,
+      liveDocument?.nodes.length ?? 0,
       flow.screenToFlowPosition,
     );
     setPlacementError(position === null);
     if (position !== null) {
       const id = createNodeId();
-      setDraft((current) => ({
-        ...current,
-        nodes: appendStencil(current.nodes, stencil, position, id),
-      }));
+      const node = createStencilNode(stencil, position, id);
+      controllerRef.current.enqueue(nodeCreateIntent(node));
     }
-  }
-
-  function handleDeleteSelected(): void {
-    if (savingRef.current) {
-      return;
-    }
-    const nodeIds = new Set(
-      nodes.filter((node) => node.selected).map((node) => node.id),
-    );
-    const edgeIds = new Set(
-      edges.filter((edge) => edge.selected).map((edge) => edge.id),
-    );
-    if (nodeIds.size === 0 && edgeIds.size === 0) {
-      return;
-    }
-    setDraft((current) =>
-      removeElements(current.nodes, current.edges, nodeIds, edgeIds),
-    );
   }
 
   function handlePropertyEdit(
     target: PropertyTarget,
     edit: PropertyEdit,
-  ): void {
-    if (!savingRef.current) {
-      setDraft((current) => editDiagramProperty(current, target, edit));
+  ): boolean {
+    const controller = controllerRef.current;
+    if (!canEdit || !liveDocument || !controller) {
+      return false;
     }
+    if (target.kind === "node") {
+      const node = liveDocument.nodes.find((item) => item.id === target.id);
+      const intent = node && nodePropertyIntent(node, edit);
+      return intent ? controller.enqueue(intent) : false;
+    }
+    const edge = liveDocument.edges.find((item) => item.id === target.id);
+    const intent = edge && edgePropertyIntent(edge, edit);
+    return intent ? controller.enqueue(intent) : false;
   }
 
   function focusProperties(): void {
     const label = propertyLabelRef.current;
-    if (!savingRef.current && label) {
+    if (!editingLocked && label) {
       label.focus();
       const end = label.value.length;
       label.setSelectionRange(end, end);
@@ -581,31 +698,33 @@ export function DiagramEditorPage({
     requestExit(`/workspaces/${workspaceId}`);
   }
 
-  function handleConfirmAction(): void {
-    if (confirmAction === "exit") {
-      const target: RoutePath = pendingExitPath ?? `/workspaces/${workspaceId}`;
-      setPendingExitPath(null);
-      setConfirmAction(null);
-      navigate(target);
+  function handleConfirmExit(): void {
+    const target: RoutePath = pendingExitPath ?? `/workspaces/${workspaceId}`;
+    setPendingExitPath(null);
+    setConfirmExit(false);
+    navigate(target);
+  }
+
+  function handleStatusAction(): void {
+    const controller = controllerRef.current;
+    if (!controller) {
       return;
     }
-    if (confirmAction === "reload") {
-      const latest = conflict?.latest;
-      if (!latest) {
-        setConfirmAction(null);
-        return;
-      }
-      const flowDiagram = toFlow(latest.document);
-      setBaseline(latest.document);
-      setDiagramName(latest.name);
-      setDiagramUpdatedAt(latest.updatedAt);
-      setDraft(flowDiagram);
-      setConflict(null);
-      setSaveError(null);
-      setConfirmAction(null);
-      setPendingExitPath(null);
+    if (status.action === "resync") {
+      controller.resync();
+    } else if (status.action === "retry") {
+      controller.reconnect();
     }
   }
+
+  function handleDismissRecovery(): void {
+    controllerRef.current?.dismissRecovery();
+  }
+
+  const handlePropertyDraftChange = useCallback((dirty: boolean) => {
+    setPropertyDraftDirty(dirty);
+    controllerRef.current?.setPropertyTextDirty(dirty);
+  }, []);
 
   const backToWorkspaces = (
     <a
@@ -630,6 +749,10 @@ export function DiagramEditorPage({
       <span>Back to workspaces</span>
     </a>
   );
+
+  if (live?.sessionExpired) {
+    return null;
+  }
 
   if (loadState.status === "loading") {
     return (
@@ -688,39 +811,30 @@ export function DiagramEditorPage({
     );
   }
 
-  if (workspace === null || baseline === null) {
+  if (workspace === null) {
     return null;
   }
 
-  const statusText = saving
-    ? "Saving…"
-    : conflict !== null
-      ? "Not saved — diagram changed"
-      : saveError !== null
-        ? "Not saved"
-        : isDirty
-          ? "Unsaved changes"
-          : "Saved";
-  const statusClass = saving
-    ? "text-warning"
-    : conflict !== null || isDirty || saveError !== null
-      ? saveError !== null && conflict === null
-        ? "text-danger"
-        : "text-warning"
-      : "text-success";
-  const editingLocked = saving;
-  const atNodeLimit = stencilLimitReached(nodes.length);
-  const canSave = isDirty && !saving && conflict === null;
-  const confirmDescription =
-    confirmAction === "reload" && conflict?.latest
-      ? `Discard your unsaved changes and load version ${conflict.latest.version}?`
-      : "Your changes to this diagram have not been saved. Leaving now discards them.";
-  const confirmTitle =
-    confirmAction === "reload"
-      ? "Load the latest version?"
-      : "Discard unsaved changes?";
-  const confirmLabel =
-    confirmAction === "reload" ? "Discard and load" : "Discard and leave";
+  const statusClass =
+    status.tone === "success"
+      ? "text-success"
+      : status.tone === "warning"
+        ? "text-warning"
+        : status.tone === "danger"
+          ? "text-danger"
+          : "text-text-secondary";
+  const atNodeLimit = stencilLimitReached(liveDocument?.nodes.length ?? 0);
+  const showRecovery =
+    Boolean(live?.recovery) && (live?.recoveryUnconfirmedCount ?? 0) > 0;
+  const showBanner =
+    status.detail !== null ||
+    Boolean(live?.notice) ||
+    showRecovery ||
+    ((live?.pendingCount ?? 0) > 0 && status.kind !== "saving");
+  const unconfirmedPending =
+    live && live.pendingCount > 0 && status.kind !== "saving"
+      ? live.pendingCount
+      : 0;
 
   return (
     <section
@@ -747,7 +861,7 @@ export function DiagramEditorPage({
               {diagramName}
             </h1>
             <p className="text-helper text-text-secondary">
-              Version {baseline.version}
+              Version {live?.confirmedVersion ?? "…"}
               {diagramUpdatedAt
                 ? ` · Updated ${formatWorkspaceUpdatedAt(diagramUpdatedAt)}`
                 : ""}
@@ -756,6 +870,12 @@ export function DiagramEditorPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {auth.user ? (
+            <ParticipantList
+              participants={participants}
+              userId={auth.user.id}
+            />
+          ) : null}
           <button
             type="button"
             onClick={handleDeleteSelected}
@@ -765,118 +885,62 @@ export function DiagramEditorPage({
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             <span>Delete selected</span>
           </button>
-          <button
-            type="button"
-            onClick={() => void handleSave()}
-            disabled={!canSave}
-            aria-describedby="diagram-save-status"
-            className="parley-button parley-button--primary parley-button--auto"
-          >
-            {saving ? (
-              <Spinner />
-            ) : (
-              <Save className="h-4 w-4" aria-hidden="true" />
-            )}
-            <span>Save</span>
-          </button>
           <div className="flex items-center gap-2">
             <p
-              id="diagram-save-status"
+              id="diagram-live-status"
               role="status"
               aria-live="polite"
-              aria-busy={saving}
+              aria-busy={
+                status.kind === "connecting" || status.kind === "saving"
+              }
               className={`text-helper font-medium ${statusClass}`}
             >
-              {statusText}
+              {status.text}
             </p>
-            {conflict?.dismissed ? (
+            {status.action !== null ? (
               <button
                 type="button"
-                onClick={() =>
-                  setConflict((current) =>
-                    current ? { ...current, dismissed: false } : current,
-                  )
-                }
-                className="parley-link text-helper"
+                onClick={handleStatusAction}
+                className="parley-button parley-button--secondary parley-button--auto"
               >
-                Review conflict
+                {status.action === "resync" ? "Resync" : "Retry"}
               </button>
             ) : null}
           </div>
         </div>
       </div>
 
-      {conflict !== null && !conflict.dismissed ? (
+      {showBanner ? (
         <div
-          role="alert"
+          role={status.tone === "danger" ? "alert" : "status"}
           className="mt-3 flex items-start gap-2 rounded-control border border-warning/30 bg-warning-soft px-3 py-2 text-body text-warning"
         >
           <AlertTriangle
             className="mt-0.5 h-4 w-4 shrink-0"
             aria-hidden="true"
           />
-          <div className="min-w-0 flex-1">
-            <p className="font-medium">This diagram changed elsewhere.</p>
-            <p className="mt-1">
-              Your changes are still here. They were not saved.
-            </p>
-            {conflict.refetchStatus === "loading" ? (
-              <p className="mt-1">Checking the latest version…</p>
+          <div className="min-w-0 flex-1 space-y-1">
+            {status.detail !== null ? (
+              <p className="font-medium">{status.detail}</p>
             ) : null}
-            {conflict.refetchStatus === "ready" && conflict.latest ? (
-              <p className="mt-1">
-                The server is now at version {conflict.latest.version}. Loading
-                it discards your current draft.
+            {unconfirmedPending > 0 ? (
+              <p>
+                {unconfirmedPending === 1
+                  ? "1 local change is not confirmed."
+                  : `${unconfirmedPending} local changes are not confirmed.`}
               </p>
             ) : null}
-            {conflict.refetchStatus === "error" && conflict.refetchError ? (
-              <p className="mt-1">
-                {conflictRefetchFailureMessage(conflict.refetchError)}
-              </p>
-            ) : null}
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              {conflict.refetchStatus === "error" ? (
-                <button
-                  type="button"
-                  onClick={() => void refetchLatest()}
-                  className="parley-button parley-button--secondary parley-button--auto"
-                >
-                  Try loading latest
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction("reload")}
-                  disabled={conflict.latest === null}
-                  className="parley-button parley-button--secondary parley-button--auto"
-                >
-                  Load latest version
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() =>
-                  setConflict((current) =>
-                    current ? { ...current, dismissed: true } : current,
-                  )
-                }
-                className="parley-button parley-button--secondary parley-button--auto"
-              >
-                Keep editing
-              </button>
-            </div>
+            {live?.notice ? <p>{live.notice}</p> : null}
           </div>
-        </div>
-      ) : null}
-
-      {saveError !== null && conflict === null ? (
-        <div className="mt-3">
-          <FormAlert
-            message={saveErrorDetail(saveError)}
-            {...(isSaveRetryable(saveError)
-              ? { retryAction: () => void handleSave() }
-              : {})}
-          />
+          {live?.recovery && showRecovery ? (
+            <button
+              type="button"
+              onClick={handleDismissRecovery}
+              className="parley-button parley-button--secondary parley-button--auto"
+            >
+              Dismiss
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -925,6 +989,30 @@ export function DiagramEditorPage({
             aria-label="Canvas editing area"
             aria-describedby="diagram-canvas-help"
             tabIndex={-1}
+            onPointerMove={(event) => {
+              if (
+                !flow?.viewportInitialized ||
+                event.pointerType === "touch" ||
+                !(event.target instanceof Element) ||
+                event.target.closest(".react-flow__controls")
+              ) {
+                return;
+              }
+              const cursor = flow.screenToFlowPosition(
+                { x: event.clientX, y: event.clientY },
+                { snapToGrid: false },
+              );
+              const limit = diagramLimits.coordinateLimit;
+              controllerRef.current?.updatePresence({
+                cursor:
+                  Math.abs(cursor.x) <= limit && Math.abs(cursor.y) <= limit
+                    ? cursor
+                    : null,
+              });
+            }}
+            onPointerLeave={() =>
+              controllerRef.current?.updatePresence({ cursor: null })
+            }
             onKeyDown={(event) => {
               if (event.key === "F2") {
                 event.preventDefault();
@@ -933,36 +1021,51 @@ export function DiagramEditorPage({
             }}
             className="relative min-h-[480px] flex-1 overflow-hidden rounded-panel border border-border-subtle bg-surface-app focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
-            <ReactFlow<ParleyNode, ParleyEdge>
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              onNodesChange={handleNodesChange}
-              onEdgesChange={handleEdgesChange}
-              onConnect={handleConnect}
-              onInit={setFlow}
-              className="parley-flow"
-              aria-label="Diagram canvas"
-              aria-describedby="diagram-canvas-help"
-              fitView
-              fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
-              minZoom={0.2}
-              maxZoom={2}
-              nodesDraggable={!editingLocked}
-              nodesConnectable={!editingLocked}
-              elementsSelectable={!editingLocked}
-              edgesReconnectable={false}
-              deleteKeyCode={editingLocked ? null : ["Backspace", "Delete"]}
-            >
-              <Background
-                variant={BackgroundVariant.Dots}
-                gap={20}
-                size={1}
-                color="var(--color-border-subtle)"
-              />
-              <Controls showInteractive={false} position="bottom-left" />
-            </ReactFlow>
-            {nodes.length === 0 ? (
+            {liveDocument ? (
+              <ReactFlow<ParleyNode, ParleyEdge>
+                nodes={presentedNodes}
+                edges={presentedEdges}
+                onSelectionChange={handlePresenceSelection}
+                nodeTypes={nodeTypes}
+                onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
+                onConnect={handleConnect}
+                onNodeDragStop={handleNodeDragStop}
+                onBeforeDelete={handleBeforeDelete}
+                onInit={setFlow}
+                className="parley-flow"
+                aria-label="Diagram canvas"
+                aria-describedby="diagram-canvas-help"
+                fitView
+                fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
+                minZoom={0.2}
+                maxZoom={2}
+                nodesDraggable={canEdit}
+                nodesConnectable={canEdit}
+                elementsSelectable
+                edgesReconnectable={false}
+                deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
+              >
+                <Background
+                  variant={BackgroundVariant.Dots}
+                  gap={20}
+                  size={1}
+                  color="var(--color-border-subtle)"
+                />
+                <Controls showInteractive={false} position="bottom-left" />
+                <PresenceCursors participants={peers} />
+              </ReactFlow>
+            ) : (
+              <div
+                role="status"
+                className="flex min-h-[480px] items-center justify-center p-6 text-center text-body text-text-secondary"
+              >
+                {status.kind === "connecting"
+                  ? "Connecting to live diagram…"
+                  : status.text}
+              </div>
+            )}
+            {liveDocument && nodes.length === 0 ? (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
                 <p className="max-w-[360px] rounded-panel border border-border-subtle bg-surface-panel px-4 py-3 text-center text-body text-text-secondary">
                   Choose an element from the palette to start this diagram.
@@ -981,22 +1084,24 @@ export function DiagramEditorPage({
         </div>
         <DiagramProperties
           selection={selection}
+          confirmedDocument={confirmedDocument}
           locked={editingLocked}
           headingRef={propertiesHeadingRef}
           labelRef={propertyLabelRef}
           onEdit={handlePropertyEdit}
           onReturn={() => canvasRef.current?.focus()}
+          onDraftChange={handlePropertyDraftChange}
         />
       </div>
 
       <ConfirmDialog
-        open={confirmAction !== null}
-        title={confirmTitle}
-        description={confirmDescription}
-        confirmLabel={confirmLabel}
-        onConfirm={handleConfirmAction}
+        open={confirmExit}
+        title="Discard unconfirmed changes?"
+        description="Changes that are not confirmed will be lost when you leave this diagram."
+        confirmLabel="Discard and leave"
+        onConfirm={handleConfirmExit}
         onCancel={() => {
-          setConfirmAction(null);
+          setConfirmExit(false);
           setPendingExitPath(null);
         }}
       />

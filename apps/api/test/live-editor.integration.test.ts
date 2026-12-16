@@ -1,0 +1,579 @@
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { WebSocket } from "ws";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "vitest";
+import type {
+  AuthUser,
+  DiagramDetail,
+  DiagramDocument,
+  DiagramEdge,
+  DiagramNode,
+  WorkspaceSummary,
+} from "@parley/shared";
+import { createApp } from "../src/app.ts";
+import { SESSION_COOKIE_NAME } from "../src/auth/cookies.ts";
+import type { DatabaseHandle } from "../src/db/client.ts";
+import {
+  LiveDiagramEditor,
+  type LiveEditorSnapshot,
+} from "../../web/src/diagrams/liveEditor.ts";
+import {
+  deletionIntents,
+  moveIntents,
+  nodePropertyIntent,
+} from "../../web/src/diagrams/intents.ts";
+import type { RealtimeTransportFactory } from "../../web/src/realtime/index.ts";
+import {
+  TEST_ORIGIN,
+  clearTestData,
+  createTestDatabase,
+  testConfig,
+} from "./test-database.ts";
+
+const PASSWORD = "correct-horse-battery";
+
+let database: DatabaseHandle & { url: string };
+let app: FastifyInstance;
+let wsUrl: string;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor<Result>(
+  read: () => Result | null | undefined | false,
+  timeoutMs = 4000,
+): Promise<Result> {
+  const started = Date.now();
+  for (;;) {
+    const value = read();
+    if (value) {
+      return value;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await delay(10);
+  }
+}
+
+function rawDataToString(data: unknown): string {
+  if (typeof data === "string") {
+    return data;
+  }
+  if (Buffer.isBuffer(data)) {
+    return data.toString("utf8");
+  }
+  if (Array.isArray(data)) {
+    return Buffer.concat(data as Buffer[]).toString("utf8");
+  }
+  if (data instanceof ArrayBuffer) {
+    return Buffer.from(data).toString("utf8");
+  }
+  return String(data);
+}
+
+function nodeTransportFactory(cookie: string): RealtimeTransportFactory {
+  return (handlers) => {
+    const socket = new WebSocket(wsUrl, {
+      headers: {
+        origin: TEST_ORIGIN,
+        cookie: `${SESSION_COOKIE_NAME}=${cookie}`,
+      },
+    });
+    socket.on("open", () => handlers.onOpen());
+    socket.on("message", (data, isBinary) => {
+      handlers.onMessage(isBinary ? data : rawDataToString(data));
+    });
+    socket.on("error", () => handlers.onError());
+    socket.on("close", (code, reason) => {
+      handlers.onClose({ code, reason: reason.toString() });
+    });
+    return {
+      send: (raw: string) => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(raw);
+        }
+      },
+      close: (code?: number, reason?: string) => {
+        if (
+          socket.readyState === WebSocket.OPEN ||
+          socket.readyState === WebSocket.CONNECTING
+        ) {
+          socket.close(code, reason);
+        }
+      },
+    };
+  };
+}
+
+function cookieHeader(cookie?: string): Record<string, string> {
+  return cookie ? { cookie: `${SESSION_COOKIE_NAME}=${cookie}` } : {};
+}
+
+function unsafeHeaders(cookie?: string): Record<string, string> {
+  return {
+    origin: TEST_ORIGIN,
+    "content-type": "application/json",
+    ...cookieHeader(cookie),
+  };
+}
+
+function readSessionCookie(
+  response: LightMyRequestResponse,
+): string | undefined {
+  return response.cookies.find((cookie) => cookie.name === SESSION_COOKIE_NAME)
+    ?.value;
+}
+
+async function registerUser(
+  email: string,
+  displayName = "Test User",
+): Promise<{ user: AuthUser; cookie: string }> {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/auth/register",
+    headers: unsafeHeaders(),
+    payload: { email, displayName, password: PASSWORD },
+  });
+  expect(response.statusCode).toBe(201);
+  const body = response.json() as { user: AuthUser };
+  const cookie = readSessionCookie(response);
+  if (!cookie) {
+    throw new Error("Expected a session cookie from registration");
+  }
+  return { user: body.user, cookie };
+}
+
+async function createWorkspace(
+  cookie: string,
+  name = "Workspace",
+): Promise<WorkspaceSummary> {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/workspaces",
+    headers: unsafeHeaders(cookie),
+    payload: { name },
+  });
+  expect(response.statusCode).toBe(201);
+  return (response.json() as { workspace: WorkspaceSummary }).workspace;
+}
+
+async function createDiagram(
+  cookie: string,
+  workspaceId: string,
+  name = "Diagram",
+): Promise<DiagramDetail> {
+  const response = await app.inject({
+    method: "POST",
+    url: `/api/workspaces/${workspaceId}/diagrams`,
+    headers: unsafeHeaders(cookie),
+    payload: { name },
+  });
+  expect(response.statusCode).toBe(201);
+  return (response.json() as { diagram: DiagramDetail }).diagram;
+}
+
+async function addMember(
+  ownerCookie: string,
+  workspaceId: string,
+  email: string,
+): Promise<LightMyRequestResponse> {
+  return app.inject({
+    method: "POST",
+    url: `/api/workspaces/${workspaceId}/members`,
+    headers: unsafeHeaders(ownerCookie),
+    payload: { email },
+  });
+}
+
+function saveDiagram(
+  cookie: string,
+  workspaceId: string,
+  diagramId: string,
+  document: DiagramDocument,
+): Promise<LightMyRequestResponse> {
+  return app.inject({
+    method: "PUT",
+    url: `/api/workspaces/${workspaceId}/diagrams/${diagramId}`,
+    headers: unsafeHeaders(cookie),
+    payload: { document },
+  });
+}
+
+async function readDiagram(
+  cookie: string,
+  workspaceId: string,
+  diagramId: string,
+): Promise<DiagramDetail> {
+  const response = await app.inject({
+    method: "GET",
+    url: `/api/workspaces/${workspaceId}/diagrams/${diagramId}`,
+    headers: cookieHeader(cookie),
+  });
+  expect(response.statusCode).toBe(200);
+  return (response.json() as { diagram: DiagramDetail }).diagram;
+}
+
+function savedDocument(version: number): DiagramDocument {
+  const nodes: DiagramNode[] = [
+    {
+      id: "node-core",
+      type: "shape",
+      position: { x: 120, y: -40 },
+      label: "Core router",
+      shape: "rectangle",
+      colorToken: "primary-2",
+    },
+    {
+      id: "node-edge",
+      type: "router",
+      position: { x: 0, y: 0 },
+      label: "Edge",
+    },
+  ];
+  const edges: DiagramEdge[] = [
+    { id: "link-1", source: "node-core", target: "node-edge", label: "peer" },
+  ];
+  return { schemaVersion: 1, version, nodes, edges };
+}
+
+async function fixture() {
+  const owner = await registerUser("owner@example.com", "Owner");
+  const member = await registerUser("member@example.com", "Member");
+  const workspace = await createWorkspace(owner.cookie, "Core Network");
+  const diagram = await createDiagram(owner.cookie, workspace.id, "Topology");
+  expect(
+    (await addMember(owner.cookie, workspace.id, member.user.email)).statusCode,
+  ).toBe(201);
+  const response = await saveDiagram(
+    owner.cookie,
+    workspace.id,
+    diagram.id,
+    savedDocument(1),
+  );
+  expect(response.statusCode).toBe(200);
+  const start = response.json<{ diagram: DiagramDetail }>().diagram;
+  expect(start.version).toBe(2);
+  return { owner, member, workspace, start };
+}
+
+function createEditor(
+  userId: string,
+  cookie: string,
+  workspaceId: string,
+  diagramId: string,
+): LiveDiagramEditor {
+  return new LiveDiagramEditor({
+    workspaceId,
+    diagramId,
+    userId,
+    transportFactory: nodeTransportFactory(cookie),
+    getActiveUserId: () => userId,
+  });
+}
+
+/**
+ * Real-socket editor with an automatic reconnect policy slow enough for the
+ * test to commit a remote edit while this client is disconnected, and a drop
+ * hook that terminates the active transport like a network interruption.
+ */
+function createRecoverableEditor(
+  userId: string,
+  cookie: string,
+  workspaceId: string,
+  diagramId: string,
+): { editor: LiveDiagramEditor; drop: () => void } {
+  const sockets: WebSocket[] = [];
+  const factory: RealtimeTransportFactory = (handlers) => {
+    const socket = new WebSocket(wsUrl, {
+      headers: {
+        origin: TEST_ORIGIN,
+        cookie: `${SESSION_COOKIE_NAME}=${cookie}`,
+      },
+    });
+    sockets.push(socket);
+    socket.on("open", () => handlers.onOpen());
+    socket.on("message", (data, isBinary) => {
+      handlers.onMessage(isBinary ? data : rawDataToString(data));
+    });
+    socket.on("error", () => handlers.onError());
+    socket.on("close", (code, reason) => {
+      handlers.onClose({ code, reason: reason.toString() });
+    });
+    return {
+      send: (raw: string) => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(raw);
+        }
+      },
+      close: (code?: number, reason?: string) => {
+        if (
+          socket.readyState === WebSocket.OPEN ||
+          socket.readyState === WebSocket.CONNECTING
+        ) {
+          socket.close(code, reason);
+        }
+      },
+    };
+  };
+  const editor = new LiveDiagramEditor({
+    workspaceId,
+    diagramId,
+    userId,
+    transportFactory: factory,
+    getActiveUserId: () => userId,
+    reconnect: {
+      policy: {
+        maxAttempts: 3,
+        baseDelayMs: 250,
+        maxDelayMs: 500,
+        jitterRatio: 0,
+      },
+      random: () => 1,
+    },
+  });
+  return {
+    editor,
+    drop: () => {
+      const socket = sockets.at(-1);
+      socket?.terminate();
+    },
+  };
+}
+
+async function waitForReady(
+  editor: LiveDiagramEditor,
+  minimumVersion?: number,
+): Promise<LiveEditorSnapshot> {
+  return waitFor(() => {
+    const snapshot = editor.getSnapshot();
+    if (snapshot.clientStatus !== "ready") {
+      return null;
+    }
+    if (
+      minimumVersion !== undefined &&
+      (snapshot.confirmedVersion ?? 0) < minimumVersion
+    ) {
+      return null;
+    }
+    return snapshot;
+  });
+}
+
+const editors: LiveDiagramEditor[] = [];
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+beforeEach(async () => {
+  await clearTestData(database);
+  app = createApp({ config: testConfig(database.url), database: database.db });
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  wsUrl = `${address.replace(/^http/, "ws")}/ws`;
+  editors.length = 0;
+});
+
+afterEach(async () => {
+  for (const editor of editors) {
+    editor.stop();
+  }
+  editors.length = 0;
+  await app.close();
+});
+
+describe("live editor controller against the real S5B server", () => {
+  test("two signed-in editors rename and move different devices and persist both", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    const ownerReady = await waitForReady(ownerEditor, 2);
+    const memberReady = await waitForReady(memberEditor, 2);
+    expect(ownerReady.document).toEqual(start.document);
+    expect(memberReady.document).toEqual(start.document);
+
+    const core = start.document.nodes.find((node) => node.id === "node-core")!;
+    expect(
+      ownerEditor.enqueue(
+        nodePropertyIntent(core, { field: "label", value: "Backbone" })!,
+      ),
+    ).toBe(true);
+    const ownerSaved = await waitFor(() => {
+      const snapshot = ownerEditor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 3
+        ? snapshot
+        : null;
+    });
+    expect(ownerSaved.confirmed?.document.nodes[0]?.label).toBe("Backbone");
+    await waitForReady(memberEditor, 3);
+
+    const memberMoves = moveIntents(
+      start.document.nodes,
+      new Map([["node-edge", { x: 10, y: 20 }]]),
+    );
+    expect(memberEditor.enqueueAll(memberMoves)).toBe(1);
+    const memberSaved = await waitFor(() => {
+      const snapshot = memberEditor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 4
+        ? snapshot
+        : null;
+    });
+    expect(memberSaved.confirmed?.document.nodes[1]?.position).toEqual({
+      x: 10,
+      y: 20,
+    });
+    const ownerFinal = await waitForReady(ownerEditor, 4);
+    expect(ownerFinal.confirmed?.document).toEqual(
+      memberSaved.confirmed?.document,
+    );
+    expect(ownerFinal.confirmed?.document.nodes[0]?.label).toBe("Backbone");
+    expect(ownerFinal.confirmed?.document.nodes[1]?.position).toEqual({
+      x: 10,
+      y: 20,
+    });
+
+    const fresh = await readDiagram(member.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(4);
+    expect(fresh.document).toEqual(ownerFinal.confirmed?.document);
+  });
+
+  test("deleting a node through the live editor removes incident edges on both sessions", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const intents = deletionIntents(
+      start.document.nodes,
+      start.document.edges,
+      new Set(["node-core"]),
+      new Set(["link-1"]),
+    );
+    expect(intents).toEqual([
+      { kind: "node.delete", payload: { id: "node-core" } },
+    ]);
+    expect(ownerEditor.enqueueAll(intents)).toBe(1);
+    const ownerSaved = await waitFor(() => {
+      const snapshot = ownerEditor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 3
+        ? snapshot
+        : null;
+    });
+    expect(ownerSaved.confirmed?.document.nodes.map((node) => node.id)).toEqual(
+      ["node-edge"],
+    );
+    expect(ownerSaved.confirmed?.document.edges).toEqual([]);
+    const memberFinal = await waitForReady(memberEditor, 3);
+    expect(memberFinal.confirmed?.document).toEqual(
+      ownerSaved.confirmed?.document,
+    );
+
+    const fresh = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(3);
+    expect(fresh.document).toEqual(ownerSaved.confirmed?.document);
+  });
+
+  test("a disconnected editor reconnects after another editor commits and catches up without undoing the change", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerClient = createRecoverableEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerClient.editor, memberEditor);
+    ownerClient.editor.start();
+    memberEditor.start();
+    await waitForReady(ownerClient.editor, 2);
+    await waitForReady(memberEditor, 2);
+
+    ownerClient.drop();
+    await waitFor(() =>
+      ownerClient.editor.getSnapshot().clientStatus === "reconnecting"
+        ? true
+        : null,
+    );
+    const ownerDuringDrop = ownerClient.editor.getSnapshot();
+    expect(ownerDuringDrop.canEdit).toBe(false);
+    expect(ownerDuringDrop.confirmedVersion).toBe(2);
+    expect(ownerDuringDrop.document).toEqual(start.document);
+
+    // The connected editor commits while the other client is offline.
+    const core = start.document.nodes.find((node) => node.id === "node-core")!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(core, { field: "label", value: "Member edit" })!,
+      ),
+    ).toBe(true);
+    const memberSaved = await waitFor(() => {
+      const snapshot = memberEditor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 3
+        ? snapshot
+        : null;
+    });
+    expect(memberSaved.confirmed?.document.nodes[0]?.label).toBe("Member edit");
+
+    // Automatic recovery joins again and replaces the stale graph from the
+    // authoritative snapshot without replaying or undoing anything.
+    const ownerRecovered = await waitForReady(ownerClient.editor, 3);
+    expect(ownerRecovered.confirmed?.document).toEqual(
+      memberSaved.confirmed?.document,
+    );
+    expect(ownerRecovered.confirmed?.document.nodes[0]?.label).toBe(
+      "Member edit",
+    );
+    expect(ownerRecovered.pendingCount).toBe(0);
+    expect(ownerRecovered.recovery).toBeNull();
+    expect(ownerRecovered.canEdit).toBe(true);
+
+    const fresh = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(3);
+    expect(fresh.document.nodes[0]?.label).toBe("Member edit");
+    expect(fresh.document).toEqual(ownerRecovered.confirmed?.document);
+  });
+});

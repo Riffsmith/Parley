@@ -17,6 +17,9 @@ import type {
   WorkspaceSummary,
 } from "@parley/shared";
 import { createApp } from "../src/app.ts";
+import { applyDiagramOperation } from "../src/diagrams/service.ts";
+import { DiagramNotFoundError } from "../src/access/errors.ts";
+import { InvalidDiagramMutationError } from "../src/diagrams/errors.ts";
 import { SESSION_COOKIE_NAME } from "../src/auth/cookies.ts";
 import type { DatabaseHandle } from "../src/db/client.ts";
 import {
@@ -628,5 +631,267 @@ describe("diagram document save", () => {
     const saved = (response.json() as { diagram: DiagramDetail }).diagram;
     expect(saved.version).toBe(2);
     expect(saved.document.version).toBe(2);
+  });
+});
+
+describe("committed diagram operations", () => {
+  async function fixture() {
+    const owner = await registerUser("operations-owner@example.com");
+    const member = await registerUser("operations-member@example.com");
+    const workspace = await createWorkspace(owner.cookie);
+    const diagram = await createDiagram(owner.cookie, workspace.id);
+    expect(
+      (await addMember(owner.cookie, workspace.id, member.user.email))
+        .statusCode,
+    ).toBe(201);
+    const response = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      savedDocument(1),
+    );
+    expect(response.statusCode).toBe(200);
+    const start = response.json<{ diagram: DiagramDetail }>().diagram;
+    expect(start.version).toBe(2);
+    const apply = (
+      input: unknown,
+      actorId = owner.user.id,
+      workspaceId = workspace.id,
+      diagramId = diagram.id,
+    ) =>
+      applyDiagramOperation(
+        database.db,
+        { actorId, workspaceId, diagramId },
+        input,
+      );
+    const read = async () => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspace.id}/diagrams/${diagram.id}`,
+        headers: cookieHeader(member.cookie),
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json<{ diagram: DiagramDetail }>().diagram;
+    };
+    return { start, apply, read, owner, member, workspace };
+  }
+
+  const rename = {
+    opId: "rename",
+    kind: "node.patch",
+    payload: { id: "node-core", changes: { label: "Renamed" } },
+  };
+  const move = {
+    opId: "move",
+    kind: "node.move",
+    payload: { id: "node-edge", position: { x: -0, y: 43 } },
+  };
+
+  test.each(["sequential", "concurrent"])(
+    "preserves independent edits with %s delivery",
+    async (delivery) => {
+      const { start, apply, member, read, owner, workspace } = await fixture();
+      expect(await read()).toEqual(start);
+      const results =
+        delivery === "concurrent"
+          ? await Promise.all([apply(rename), apply(move, member.user.id)])
+          : [await apply(rename), await apply(move, member.user.id)];
+      expect(results.map(({ receipt }) => receipt.version).sort()).toEqual([
+        start.version + 1,
+        start.version + 2,
+      ]);
+      const stale = await saveDiagram(
+        owner.cookie,
+        workspace.id,
+        start.id,
+        start.document,
+      );
+      expect(stale.statusCode).toBe(409);
+      const current = await read();
+      expect(current.version).toBe(start.version + 2);
+      expect(current.document.version).toBe(current.version);
+      expect(current.document.nodes).toEqual([
+        { ...start.document.nodes[0], label: "Renamed" },
+        { ...start.document.nodes[1], position: { x: 0, y: 43 } },
+      ]);
+      expect(current.document.edges).toEqual(start.document.edges);
+    },
+  );
+
+  test("applies last accepted fields and removes incident edges atomically", async () => {
+    const { start, apply, read, member } = await fixture();
+    await apply({
+      ...rename,
+      payload: {
+        ...rename.payload,
+        changes: { label: "First", shape: "ellipse", colorToken: null },
+      },
+    });
+    await apply(rename, member.user.id);
+    const patched = await read();
+    expect(patched.document.nodes[0]).toEqual({
+      id: "node-core",
+      type: "shape",
+      position: { x: 120, y: -40 },
+      label: "Renamed",
+      shape: "ellipse",
+    });
+    const removal = {
+      opId: "remove",
+      kind: "node.delete",
+      payload: { id: "node-core" },
+    };
+    await apply(removal);
+    const removed = await read();
+    expect(removed.version).toBe(start.version + 3);
+    expect(removed.document.nodes).toEqual([start.document.nodes[1]]);
+    expect(removed.document.edges).toEqual([]);
+    await expect(apply({ ...rename, opId: "late" })).rejects.toMatchObject({
+      reason: "missing-target",
+    });
+    await expect(
+      apply({ ...removal, opId: "late-delete" }),
+    ).rejects.toMatchObject({ reason: "missing-target" });
+    await expect(
+      apply({
+        opId: "dangling",
+        kind: "edge.create",
+        payload: {
+          edge: { id: "new-edge", source: "node-edge", target: "node-core" },
+        },
+      }),
+    ).rejects.toMatchObject({ reason: "missing-endpoint" });
+    expect(await apply(rename, member.user.id)).toMatchObject({
+      replayed: true,
+      receipt: { version: start.version + 2 },
+    });
+    expect(await read()).toEqual(removed);
+  });
+
+  test("deduplicates overlapping delivery and rejects altered or unauthorized replay", async () => {
+    const { start, apply, read, owner } = await fixture();
+    const results = await Promise.all([apply(move), apply(move)]);
+    expect(results.map(({ replayed }) => replayed).sort()).toEqual([
+      false,
+      true,
+    ]);
+    expect(results[0]?.receipt).toEqual(results[1]?.receipt);
+    expect(results[0]?.receipt.version).toBe(start.version + 1);
+    await expect(
+      apply({
+        ...move,
+        payload: { ...move.payload, position: { x: 1, y: 43 } },
+      }),
+    ).rejects.toMatchObject({ reason: "op-id-reused" });
+    const outsider = await registerUser("operations-outsider@example.com");
+    await expect(apply(move, outsider.user.id)).rejects.toBeInstanceOf(
+      DiagramNotFoundError,
+    );
+    await expect(
+      apply(move, owner.user.id, UNKNOWN_UUID),
+    ).rejects.toBeInstanceOf(DiagramNotFoundError);
+    await expect(
+      apply(move, owner.user.id, start.workspaceId, UNKNOWN_UUID),
+    ).rejects.toBeInstanceOf(DiagramNotFoundError);
+    expect((await read()).version).toBe(start.version + 1);
+    expect(
+      (
+        await database.pool.query(
+          "SELECT count(*)::int AS count FROM diagram_operation_receipts",
+        )
+      ).rows,
+    ).toEqual([{ count: 1 }]);
+  });
+
+  test("rejects invalid input and rolls back a document update when receipt insertion fails", async () => {
+    const { start, apply, read } = await fixture();
+    await expect(
+      apply({ ...rename, actorId: UNKNOWN_UUID }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    await expect(
+      apply({ ...rename, version: start.version }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    await expect(
+      apply({
+        ...move,
+        payload: { ...move.payload, position: { x: Infinity, y: 0 } },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    await expect(
+      apply({
+        ...rename,
+        payload: { id: "node-edge", changes: { shape: "ellipse" } },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    await database.pool.query(
+      "ALTER TABLE diagram_operation_receipts ADD CONSTRAINT test_reject_receipt CHECK (false)",
+    );
+    try {
+      await expect(apply(rename)).rejects.toThrow(
+        /insert into "diagram_operation_receipts"/,
+      );
+      expect(await read()).toEqual(start);
+      expect(
+        (
+          await database.pool.query(
+            "SELECT count(*)::int AS count FROM diagram_operation_receipts",
+          )
+        ).rows,
+      ).toEqual([{ count: 0 }]);
+    } finally {
+      await database.pool.query(
+        "ALTER TABLE diagram_operation_receipts DROP CONSTRAINT test_reject_receipt",
+      );
+    }
+    expect(await apply(rename)).toMatchObject({
+      replayed: false,
+      receipt: { version: start.version + 1 },
+    });
+  });
+
+  test("creates nodes and edges and supports clearing edge fields and deleting edges", async () => {
+    const { start, apply, read } = await fixture();
+    const node = {
+      id: "new-node",
+      type: "router",
+      label: "",
+      position: { x: 0, y: 0 },
+    };
+    const edge = {
+      id: "new-edge",
+      source: node.id,
+      target: "node-core",
+      label: "Link",
+      colorToken: "accent",
+    };
+    await apply({ opId: "new-node", kind: "node.create", payload: { node } });
+    await apply({ opId: "new-edge", kind: "edge.create", payload: { edge } });
+    await expect(
+      apply({
+        opId: "collision",
+        kind: "edge.create",
+        payload: { edge: { ...edge, id: node.id } },
+      }),
+    ).rejects.toMatchObject({ reason: "occupied-id" });
+    await apply({
+      opId: "edge-fields",
+      kind: "edge.patch",
+      payload: { id: edge.id, changes: { label: null, colorToken: null } },
+    });
+    const updated = await read();
+    expect(updated.document.edges.at(-1)).toEqual({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+    });
+    await apply({
+      opId: "delete-edge",
+      kind: "edge.delete",
+      payload: { id: edge.id },
+    });
+    const current = await read();
+    expect(current.version).toBe(start.version + 4);
+    expect(current.document.nodes.at(-1)).toEqual(node);
+    expect(current.document.edges).toEqual(start.document.edges);
   });
 });

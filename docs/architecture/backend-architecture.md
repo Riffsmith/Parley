@@ -27,3 +27,10 @@ S3A modules in `apps/api/src/`:
 - This service is the single authoritative write path for diagram JSONB. S5 must reuse it (or its validation/locked-write internals) and must not write diagram documents directly.
 
 Future protected routes pass `{ preHandler: createRequireAuth(database, config) }` and read the authenticated user from `request.authUser`. Services reuse the access helpers rather than re-implementing membership checks; later mutation services should remain the single path for HTTP and socket writes.
+
+S5A adds `diagrams/operations.ts` (pure seven-operation graph application) and extends `diagrams/service.ts` with `applyDiagramOperation`, which locks the diagram row, validates and persists the resulting document, and writes the receipt in the same transaction. `db/schema.ts` and migration `0002_diagram_operation_receipts.sql` add the composite-key receipt table.
+
+S5B realtime modules in `apps/api/src/`:
+
+- `realtime/protocol.ts` parses bounded client frames into join/leave/operation messages, rejects malformed shapes and mirrors the shared frame limit. `realtime/rooms.ts` owns the per-diagram serial queue and in-memory room membership with empty-room cleanup. `realtime/routes.ts` registers `/ws`, checks exact origin and the session cookie before upgrade, rechecks the live session on join and every operation, authorizes the exact workspace/diagram pair, and maps S5A domain errors to sanitized socket errors. `@fastify/websocket` (with `ws`) is the only new server dependency.
+- `app.ts` registers `@fastify/websocket` with the 64 KiB `maxPayload` before the realtime route, decorates the app with the `DiagramRoomHub` for lifecycle tests, mounts the realtime route in its own plugin scope so the upgrade handler is active, and closes the hub on app close. The HTTP API and PUT contract are unchanged.

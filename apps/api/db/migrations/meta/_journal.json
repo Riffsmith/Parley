@@ -15,6 +15,13 @@
       "when": 1797360550713,
       "tag": "0001_real_loners",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797435119418,
+      "tag": "0002_diagram_operation_receipts",
+      "breakpoints": true
     }
   ]
 }

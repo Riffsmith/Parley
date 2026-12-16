@@ -184,3 +184,140 @@ export type DiagramListResponse = {
 export type DiagramResponse = {
   diagram: DiagramDetail;
 };
+
+type DiagramOperationPayloads = {
+  "node.create": { node: DiagramNode };
+  "node.move": { id: string; position: DiagramNode["position"] };
+  "node.patch": {
+    id: string;
+    changes: Partial<Pick<DiagramNode, "label" | "shape">> & {
+      colorToken?: string | null;
+    };
+  };
+  "node.delete": { id: string };
+  "edge.create": { edge: DiagramEdge };
+  "edge.patch": {
+    id: string;
+    changes: { label?: string | null; colorToken?: string | null };
+  };
+  "edge.delete": { id: string };
+};
+
+export type DiagramOperation = {
+  [Kind in keyof DiagramOperationPayloads]: {
+    opId: string;
+    kind: Kind;
+    payload: DiagramOperationPayloads[Kind];
+  };
+}[keyof DiagramOperationPayloads];
+
+export type DiagramOperationReceipt = {
+  operation: DiagramOperation;
+  version: number;
+};
+
+export type DiagramOperationOutcome = {
+  receipt: DiagramOperationReceipt;
+  replayed: boolean;
+};
+
+/**
+ * Browser-safe realtime transport contract (S5B). The API validates every
+ * incoming frame at runtime; these types describe the wire messages for the
+ * live editor client, including ephemeral presence.
+ */
+export const realtimeLimits = {
+  maxFrameBytes: 64 * 1024,
+} as const;
+
+export type RealtimeErrorCode =
+  | "INVALID_MESSAGE"
+  | "INVALID_OPERATION"
+  | "NOT_JOINED"
+  | "NOT_FOUND"
+  | "CONFLICT"
+  | "UNAUTHENTICATED"
+  | "INTERNAL_ERROR";
+
+export type RealtimeJoinMessage = {
+  type: "join";
+  workspaceId: string;
+  diagramId: string;
+};
+
+export type RealtimeLeaveMessage = {
+  type: "leave";
+};
+
+export type RealtimeOperationMessage = {
+  type: "operation";
+  operation: DiagramOperation;
+};
+
+export type PresenceState = {
+  cursor: { x: number; y: number } | null;
+  nodeIds: string[];
+  edgeIds: string[];
+};
+
+export type Participant = PresenceState & {
+  connectionId: string;
+  userId: string;
+  displayName: string;
+};
+
+export type RealtimePresenceMessage = { type: "presence" } & PresenceState;
+
+export type RealtimeParticipantMessage =
+  | {
+      type: "participants";
+      diagramId: string;
+      selfConnectionId: string;
+      participants: Participant[];
+    }
+  | { type: "participant"; diagramId: string; participant: Participant }
+  | { type: "participant-left"; diagramId: string; connectionId: string };
+
+export type RealtimeClientMessage =
+  | RealtimeJoinMessage
+  | RealtimeLeaveMessage
+  | RealtimeOperationMessage
+  | RealtimePresenceMessage;
+
+export type RealtimeSnapshotMessage = {
+  type: "snapshot";
+  workspaceId: string;
+  diagramId: string;
+  version: number;
+  document: DiagramDocument;
+};
+
+export type RealtimeAckMessage = {
+  type: "ack";
+  opId: string;
+  receipt: DiagramOperationReceipt;
+  replayed: boolean;
+};
+
+export type RealtimeBroadcastMessage = {
+  type: "broadcast";
+  opId: string;
+  version: number;
+  operation: DiagramOperation;
+};
+
+export type RealtimeErrorMessage = {
+  type: "error";
+  opId: string | null;
+  error: {
+    code: RealtimeErrorCode;
+    message: string;
+  };
+};
+
+export type RealtimeServerMessage =
+  | RealtimeSnapshotMessage
+  | RealtimeAckMessage
+  | RealtimeBroadcastMessage
+  | RealtimeErrorMessage
+  | RealtimeParticipantMessage;

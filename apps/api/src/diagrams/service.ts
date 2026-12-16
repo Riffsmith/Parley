@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq } from "drizzle-orm";
 import type {
   DiagramDetail,
   DiagramDocument,
   DiagramSummary,
+  DiagramOperationOutcome,
 } from "@parley/shared";
 import {
   DiagramNotFoundError,
@@ -13,12 +15,22 @@ import {
   findWorkspaceAccess,
 } from "../access/resource-access.ts";
 import type { Database } from "../db/client.ts";
-import { diagrams } from "../db/schema.ts";
+import { diagramOperationReceipts, diagrams } from "../db/schema.ts";
 import {
   createEmptyDiagramDocument,
   INITIAL_DIAGRAM_VERSION,
 } from "./document.ts";
-import { DiagramVersionConflictError } from "./errors.ts";
+import {
+  DiagramOperationConflictError,
+  DiagramVersionConflictError,
+  InvalidDiagramMutationError,
+} from "./errors.ts";
+import { applyOperation } from "./operations.ts";
+import {
+  DIAGRAM_MAX_EXPECTED_VERSION,
+  parseDiagramOperation,
+  validateSaveDiagramInput,
+} from "./validation.ts";
 
 type DiagramRow = typeof diagrams.$inferSelect;
 
@@ -103,20 +115,67 @@ export async function createDiagram(
   return toDiagramDetail(row);
 }
 
-/**
- * Commits a full-document save. The document was authoritatively validated
- * before this call; `document.version` is the expected (last committed)
- * version the client loaded and is never trusted as the next version.
- *
- * Access is checked first through findDiagramAccess so outsiders, missing
- * diagrams and mismatched workspace/diagram pairs all raise the same
- * DiagramNotFoundError. Inside one transaction the row is then locked with
- * SELECT ... FOR UPDATE filtered by both diagram id and workspace id, which
- * re-checks the parent relationship, serializes concurrent saves and lets the
- * version comparison decide the winner before any write. This locked-write
- * path is the single authoritative mutation point later operation/socket
- * paths should reuse instead of writing to PostgreSQL directly.
- */
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+async function withLockedDiagram<Result>(
+  database: Database,
+  diagramId: string,
+  userId: string,
+  workspaceId: string,
+  mutate: (tx: Transaction, locked: DiagramRow) => Promise<Result>,
+): Promise<Result> {
+  if (!(await findDiagramAccess(database, diagramId, userId, workspaceId))) {
+    throw new DiagramNotFoundError();
+  }
+  return database.transaction(async (tx) => {
+    const [locked] = await tx
+      .select()
+      .from(diagrams)
+      .where(
+        and(eq(diagrams.id, diagramId), eq(diagrams.workspaceId, workspaceId)),
+      )
+      .for("update");
+    // Membership can change while a writer is waiting on the diagram lock.
+    if (
+      !locked ||
+      !(await findDiagramAccess(tx, diagramId, userId, workspaceId))
+    ) {
+      throw new DiagramNotFoundError();
+    }
+    return mutate(tx, locked);
+  });
+}
+
+async function persistLockedDocument(
+  tx: Transaction,
+  locked: DiagramRow,
+  candidate: DiagramDocument,
+): Promise<DiagramDetail> {
+  if (locked.version > DIAGRAM_MAX_EXPECTED_VERSION) {
+    throw new DiagramOperationConflictError("version-exhausted");
+  }
+  const parsed = validateSaveDiagramInput({ document: candidate });
+  if (!parsed.ok) throw new InvalidDiagramMutationError();
+
+  const version = locked.version + 1;
+  const [updated] = await tx
+    .update(diagrams)
+    .set({
+      document: { ...parsed.value, version },
+      version,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(diagrams.id, locked.id),
+        eq(diagrams.workspaceId, locked.workspaceId),
+      ),
+    )
+    .returning();
+  if (!updated) throw new Error("Diagram update returned no row");
+  return toDiagramDetail(updated);
+}
+
 export async function saveDiagramDocument(
   database: Database,
   diagramId: string,
@@ -124,55 +183,67 @@ export async function saveDiagramDocument(
   workspaceId: string,
   document: DiagramDocument,
 ): Promise<DiagramDetail> {
-  const access = await findDiagramAccess(
+  return withLockedDiagram(
     database,
     diagramId,
     userId,
     workspaceId,
+    (tx, locked) => {
+      if (locked.version !== document.version) {
+        throw new DiagramVersionConflictError();
+      }
+      return persistLockedDocument(tx, locked, document);
+    },
   );
-  if (!access) {
-    throw new DiagramNotFoundError();
-  }
-  return database.transaction(async (tx) => {
-    const [locked] = await tx
-      .select({ version: diagrams.version })
-      .from(diagrams)
-      .where(
-        and(eq(diagrams.id, diagramId), eq(diagrams.workspaceId, workspaceId)),
-      )
-      .for("update")
-      .limit(1);
-    if (!locked) {
-      // The row disappeared or moved workspaces between access check and
-      // lock; report it exactly like the pre-check to avoid disclosure.
-      throw new DiagramNotFoundError();
-    }
-    if (locked.version !== document.version) {
-      // A stale expected version never touches data; concurrent saves
-      // serialize on the row lock and only the first one commits.
-      throw new DiagramVersionConflictError();
-    }
-    const nextVersion = locked.version + 1;
-    const nextDocument: DiagramDocument = { ...document, version: nextVersion };
-    const [updated] = await tx
-      .update(diagrams)
-      .set({
-        document: nextDocument,
-        version: nextVersion,
-        updatedAt: new Date(),
-      })
-      // Mirror the lock predicate (diagram id + workspace id) so the write is
-      // self-describing and cannot touch a row that moved workspaces; the
-      // primary-key id check is retained.
-      .where(
-        and(eq(diagrams.id, diagramId), eq(diagrams.workspaceId, workspaceId)),
-      )
-      .returning();
-    if (!updated) {
-      throw new Error("Diagram update returned no row");
-    }
-    return toDiagramDetail(updated);
-  });
+}
+
+export async function applyDiagramOperation(
+  database: Database,
+  context: { diagramId: string; actorId: string; workspaceId: string },
+  input: unknown,
+): Promise<DiagramOperationOutcome & { document: DiagramDocument | null }> {
+  const { diagramId, actorId, workspaceId } = context;
+  return withLockedDiagram(
+    database,
+    diagramId,
+    actorId,
+    workspaceId,
+    async (tx, locked) => {
+      const operation = parseDiagramOperation(input);
+      const { opId } = operation;
+      const [existing] = await tx
+        .select({
+          operation: diagramOperationReceipts.operation,
+          version: diagramOperationReceipts.version,
+        })
+        .from(diagramOperationReceipts)
+        .where(
+          and(
+            eq(diagramOperationReceipts.diagramId, diagramId),
+            eq(diagramOperationReceipts.actorId, actorId),
+            eq(diagramOperationReceipts.opId, opId),
+          ),
+        );
+      if (existing) {
+        if (!isDeepStrictEqual(existing.operation, operation)) {
+          throw new DiagramOperationConflictError("op-id-reused");
+        }
+        return { receipt: existing, replayed: true, document: null };
+      }
+
+      const candidate = applyOperation(locked.document, operation);
+      const { version, document } = await persistLockedDocument(
+        tx,
+        locked,
+        candidate,
+      );
+      const receipt = { operation, version };
+      await tx
+        .insert(diagramOperationReceipts)
+        .values({ diagramId, actorId, opId, ...receipt });
+      return { receipt, replayed: false, document };
+    },
+  );
 }
 
 export async function getDiagramForUser(

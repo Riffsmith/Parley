@@ -3,11 +3,13 @@ import type {
   DiagramEdge,
   DiagramNode,
   DiagramNodeType,
+  DiagramOperation,
 } from "@parley/shared";
 import type {
   ValidationFailure,
   ValidationSuccess,
 } from "../auth/validation.ts";
+import { InvalidDiagramMutationError } from "./errors.ts";
 
 // Mirrors diagramLimits in @parley/shared.
 export const DIAGRAM_NAME_MAX_LENGTH = 120;
@@ -220,8 +222,8 @@ function validateNodeEntry(
     id: entry.id as string,
     type: entry.type as DiagramNodeType,
     position: {
-      x: (entry.position as Record<string, unknown>).x as number,
-      y: (entry.position as Record<string, unknown>).y as number,
+      x: ((entry.position as Record<string, unknown>).x as number) + 0,
+      y: ((entry.position as Record<string, unknown>).y as number) + 0,
     },
     label: entry.label as string,
   };
@@ -488,4 +490,129 @@ export function validateSaveDiagramInput(
     return { ok: false, fieldErrors };
   }
   return { ok: true, value: document };
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+export function parseDiagramOperation(input: unknown): DiagramOperation {
+  if (
+    !isRecord(input) ||
+    !hasOnlyKeys(input, ["opId", "kind", "payload"]) ||
+    typeof input.opId !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(input.opId) ||
+    !isRecord(input.payload)
+  ) {
+    throw new InvalidDiagramMutationError();
+  }
+
+  const { opId, kind, payload } = input;
+  const errors: Record<string, string> = Object.create(null);
+  if (kind === "node.create" && hasOnlyKeys(payload, ["node"])) {
+    const node = validateNodeEntry(payload.node, "node", errors);
+    if (node && Object.keys(errors).length === 0) {
+      return { opId, kind, payload: { node } };
+    }
+  } else if (
+    kind === "edge.create" &&
+    hasOnlyKeys(payload, ["edge"]) &&
+    isRecord(payload.edge)
+  ) {
+    const { source, target } = payload.edge;
+    if (typeof source === "string" && typeof target === "string") {
+      // Validate endpoint syntax here. Membership is checked on the locked graph.
+      const edge = validateEdgeEntry(
+        payload.edge,
+        "edge",
+        new Set([source, target]),
+        errors,
+      );
+      if (edge && Object.keys(errors).length === 0) {
+        return { opId, kind, payload: { edge } };
+      }
+    }
+  } else if (
+    typeof payload.id === "string" &&
+    validateElementId(payload.id, "id", errors)
+  ) {
+    const { id } = payload;
+    if (
+      (kind === "node.delete" || kind === "edge.delete") &&
+      hasOnlyKeys(payload, ["id"])
+    ) {
+      return { opId, kind, payload: { id } };
+    }
+    if (
+      kind === "node.move" &&
+      hasOnlyKeys(payload, ["id", "position"]) &&
+      isRecord(payload.position) &&
+      validatePosition(payload.position, "position", errors) &&
+      Object.keys(errors).length === 0
+    ) {
+      return {
+        opId,
+        kind,
+        payload: {
+          id,
+          position: {
+            x: (payload.position.x as number) + 0,
+            y: (payload.position.y as number) + 0,
+          },
+        },
+      };
+    }
+    if (
+      (kind === "node.patch" || kind === "edge.patch") &&
+      hasOnlyKeys(payload, ["id", "changes"]) &&
+      isRecord(payload.changes)
+    ) {
+      const { changes } = payload;
+      const keys =
+        kind === "node.patch"
+          ? ["label", "shape", "colorToken"]
+          : ["label", "colorToken"];
+      if (Object.keys(changes).length > 0 && hasOnlyKeys(changes, keys)) {
+        const { label, colorToken, shape } = changes;
+        const patch: {
+          label?: string;
+          colorToken?: string | null;
+          shape?: "rectangle" | "ellipse";
+        } = {};
+        if (Object.hasOwn(changes, "colorToken")) {
+          if (
+            colorToken !== null &&
+            !validateColorToken(colorToken, "colorToken", errors)
+          ) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.colorToken = colorToken as string | null;
+        }
+        if (Object.hasOwn(changes, "shape")) {
+          if (shape !== "rectangle" && shape !== "ellipse") {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.shape = shape;
+        }
+        if (Object.hasOwn(changes, "label")) {
+          if (kind === "edge.patch" && label === null) {
+            return {
+              opId,
+              kind,
+              payload: { id, changes: { ...patch, label } },
+            };
+          }
+          if (
+            typeof label !== "string" ||
+            !validateLabel(label, true, "label", errors)
+          ) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.label = label;
+        }
+        return { opId, kind, payload: { id, changes: patch } };
+      }
+    }
+  }
+  throw new InvalidDiagramMutationError();
 }

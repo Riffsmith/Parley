@@ -1,0 +1,142 @@
+import type { DiagramEdge, DiagramNode } from "@parley/shared";
+import type { DiagramOperationInput } from "../realtime/index.ts";
+import type { ParleyEdge, ParleyNode } from "./document.ts";
+import type { PropertyEdit } from "./properties.ts";
+
+/**
+ * Pure mapping from editor actions to the seven S5A operation intents. The
+ * realtime controller owns operation IDs, ordering and transmission; these
+ * helpers keep intent construction deterministic and independently testable.
+ */
+
+export function nodeCreateIntent(node: DiagramNode): DiagramOperationInput {
+  return { kind: "node.create", payload: { node } };
+}
+
+export function edgeCreateIntent(edge: DiagramEdge): DiagramOperationInput {
+  return { kind: "edge.create", payload: { edge } };
+}
+
+/**
+ * Builds one move per changed node in document order. Callers use final drag
+ * positions, never intermediate pointer positions.
+ */
+export function moveIntents(
+  nodes: readonly DiagramNode[],
+  positions: ReadonlyMap<string, { x: number; y: number }>,
+): DiagramOperationInput[] {
+  const intents: DiagramOperationInput[] = [];
+  for (const node of nodes) {
+    const next = positions.get(node.id);
+    if (!next) {
+      continue;
+    }
+    if (!Number.isFinite(next.x) || !Number.isFinite(next.y)) {
+      continue;
+    }
+    if (next.x === node.position.x && next.y === node.position.y) {
+      continue;
+    }
+    intents.push({
+      kind: "node.move",
+      payload: { id: node.id, position: { x: next.x, y: next.y } },
+    });
+  }
+  return intents;
+}
+
+/**
+ * Orders multi-selection deletion deterministically: selected nodes first in
+ * document order, then selected edges whose endpoints still exist. Edges
+ * incident to a deleted node are omitted because node.delete removes them
+ * atomically on the server and on peers.
+ */
+export function deletionIntents(
+  nodes: readonly Pick<ParleyNode, "id">[],
+  edges: readonly Pick<ParleyEdge, "id" | "source" | "target">[],
+  selectedNodeIds: ReadonlySet<string>,
+  selectedEdgeIds: ReadonlySet<string>,
+): DiagramOperationInput[] {
+  const deletedNodeIds = new Set<string>();
+  const intents: DiagramOperationInput[] = [];
+  for (const node of nodes) {
+    if (selectedNodeIds.has(node.id)) {
+      deletedNodeIds.add(node.id);
+      intents.push({ kind: "node.delete", payload: { id: node.id } });
+    }
+  }
+  for (const edge of edges) {
+    if (
+      selectedEdgeIds.has(edge.id) &&
+      !deletedNodeIds.has(edge.source) &&
+      !deletedNodeIds.has(edge.target)
+    ) {
+      intents.push({ kind: "edge.delete", payload: { id: edge.id } });
+    }
+  }
+  return intents;
+}
+
+export function nodePropertyIntent(
+  node: DiagramNode,
+  edit: PropertyEdit,
+): DiagramOperationInput | null {
+  if (edit.field === "label") {
+    if (edit.value === node.label) {
+      return null;
+    }
+    return {
+      kind: "node.patch",
+      payload: { id: node.id, changes: { label: edit.value } },
+    };
+  }
+  if (edit.field === "shape") {
+    if (node.type !== "shape" || node.shape === edit.value) {
+      return null;
+    }
+    return {
+      kind: "node.patch",
+      payload: { id: node.id, changes: { shape: edit.value } },
+    };
+  }
+  if (node.type === "text" || (node.colorToken ?? "") === edit.value) {
+    return null;
+  }
+  const changes: { colorToken: string | null } =
+    edit.value === "" ? { colorToken: null } : { colorToken: edit.value };
+  return { kind: "node.patch", payload: { id: node.id, changes } };
+}
+
+export function edgePropertyIntent(
+  edge: DiagramEdge,
+  edit: PropertyEdit,
+): DiagramOperationInput | null {
+  if (edit.field === "shape") {
+    return null;
+  }
+  if (edit.field === "label") {
+    const current = edge.label ?? "";
+    if (current === edit.value) {
+      return null;
+    }
+    return {
+      kind: "edge.patch",
+      payload: {
+        id: edge.id,
+        changes: { label: edit.value === "" ? null : edit.value },
+      },
+    };
+  }
+  if ((edge.colorToken ?? "") === edit.value) {
+    return null;
+  }
+  return {
+    kind: "edge.patch",
+    payload: {
+      id: edge.id,
+      changes: {
+        colorToken: edit.value === "" ? null : edit.value,
+      },
+    },
+  };
+}

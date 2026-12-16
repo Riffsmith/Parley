@@ -1,5 +1,5 @@
-import type { Ref } from "react";
-import { diagramLimits } from "@parley/shared";
+import { useEffect, useState, type Ref } from "react";
+import { diagramLimits, type DiagramDocument } from "@parley/shared";
 import {
   diagramSelection,
   keepDeletionInInspector,
@@ -7,23 +7,53 @@ import {
   type PropertyEdit,
   type PropertyTarget,
 } from "./properties.ts";
+import {
+  changePropertyText,
+  commitPropertyText,
+  createPropertyTextState,
+  propertyLabelKey,
+  syncPropertyText,
+  type PropertyTextState,
+} from "./propertyEditor.ts";
 import { stencils } from "./stencils.ts";
 
 export function DiagramProperties({
   selection,
+  confirmedDocument,
   locked,
   headingRef,
   labelRef,
   onEdit,
   onReturn,
+  onDraftChange,
 }: {
   selection: ReturnType<typeof diagramSelection>;
+  confirmedDocument: DiagramDocument | null;
   locked: boolean;
   headingRef: Ref<HTMLHeadingElement>;
   labelRef: Ref<HTMLTextAreaElement>;
-  onEdit: (target: PropertyTarget, edit: PropertyEdit) => void;
+  onEdit: (target: PropertyTarget, edit: PropertyEdit) => boolean;
   onReturn: () => void;
+  onDraftChange: (dirty: boolean) => void;
 }) {
+  const confirmedLabel = (() => {
+    if (!confirmedDocument) {
+      return null;
+    }
+    if (selection.kind === "node") {
+      return (
+        confirmedDocument.nodes.find((node) => node.id === selection.element.id)
+          ?.label ?? null
+      );
+    }
+    if (selection.kind === "edge") {
+      const edge = confirmedDocument.edges.find(
+        (item) => item.id === selection.element.id,
+      );
+      return edge ? (edge.label ?? "") : null;
+    }
+    return null;
+  })();
   return (
     <aside
       aria-labelledby="diagram-properties-heading"
@@ -48,9 +78,11 @@ export function DiagramProperties({
         <PropertyFields
           key={selection.element.id}
           selection={selection}
+          confirmedLabel={confirmedLabel}
           locked={locked}
           labelRef={labelRef}
           onEdit={onEdit}
+          onDraftChange={onDraftChange}
         />
       )}
       <button
@@ -66,14 +98,18 @@ export function DiagramProperties({
 
 function PropertyFields({
   selection,
+  confirmedLabel,
   locked,
   labelRef,
   onEdit,
+  onDraftChange,
 }: {
   selection: Extract<ReturnType<typeof diagramSelection>, { element: object }>;
+  confirmedLabel: string | null;
   locked: boolean;
   labelRef: Ref<HTMLTextAreaElement>;
-  onEdit: (target: PropertyTarget, edit: PropertyEdit) => void;
+  onEdit: (target: PropertyTarget, edit: PropertyEdit) => boolean;
+  onDraftChange: (dirty: boolean) => void;
 }) {
   const nodeData = selection.kind === "node" ? selection.element.data : null;
   const nodeType = nodeData?.nodeType;
@@ -83,15 +119,45 @@ function PropertyFields({
       : nodeType === "shape"
         ? "Shape"
         : stencils[nodeType].name;
-  const label =
-    selection.kind === "node"
+  const externalLabel =
+    confirmedLabel ??
+    (selection.kind === "node"
       ? selection.element.data.label
       : typeof selection.element.label === "string"
         ? selection.element.label
-        : "";
+        : "");
   const color = selection.element.data?.colorToken ?? "";
   const update = (edit: PropertyEdit) =>
     onEdit({ kind: selection.kind, id: selection.element.id }, edit);
+
+  const [labelState, setLabelState] = useState<PropertyTextState>(() =>
+    createPropertyTextState(externalLabel),
+  );
+
+  useEffect(() => {
+    setLabelState((current) => syncPropertyText(current, externalLabel));
+  }, [externalLabel]);
+
+  useEffect(() => {
+    onDraftChange(labelState.value !== labelState.base);
+  }, [labelState.value, labelState.base, onDraftChange]);
+
+  useEffect(() => {
+    return () => onDraftChange(false);
+  }, [onDraftChange]);
+
+  function commitLabel(): void {
+    if (locked) {
+      return;
+    }
+    const result = commitPropertyText(labelState);
+    if (
+      result.commit !== null &&
+      update({ field: "label", value: result.commit })
+    ) {
+      setLabelState(result.state);
+    }
+  }
 
   return (
     <fieldset disabled={locked} className="mt-2 grid min-w-0 gap-3">
@@ -107,16 +173,24 @@ function PropertyFields({
           maxLength={diagramLimits.labelMaxLength}
           aria-describedby="diagram-label-limit"
           rows={2}
-          value={label}
-          onChange={(event) =>
-            update({ field: "label", value: event.currentTarget.value })
-          }
+          value={labelState.value}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setLabelState((current) => changePropertyText(current, value));
+          }}
+          onBlur={commitLabel}
+          onKeyDown={(event) => {
+            if (propertyLabelKey(event.key, event.shiftKey) === "commit") {
+              event.preventDefault();
+              commitLabel();
+            }
+          }}
         />
         <p
           id="diagram-label-limit"
           className="mt-1 text-helper text-text-secondary"
         >
-          {label.length} / {diagramLimits.labelMaxLength}
+          {labelState.value.length} / {diagramLimits.labelMaxLength}
         </p>
       </div>
       {nodeType === "shape" ? (

@@ -14,7 +14,7 @@ import { diagramLimits, type DiagramNode } from "@parley/shared";
 import type { XYPosition } from "@xyflow/react";
 import { toFlowNode, type ParleyNode } from "./document.ts";
 
-type Stencil = {
+export type Stencil = {
   name: string;
   defaultLabel: string;
   icon: LucideIcon;
@@ -122,6 +122,20 @@ export function stencilLimitReached(nodeCount: number): boolean {
   return nodeCount >= diagramLimits.maxNodes;
 }
 
+export function createStencilNode(
+  stencil: Stencil,
+  position: XYPosition,
+  id: string,
+): DiagramNode {
+  return {
+    id,
+    type: stencil.type,
+    label: stencil.defaultLabel,
+    position: { x: position.x, y: position.y },
+    ...(stencil.shape === undefined ? {} : { shape: stencil.shape }),
+  };
+}
+
 export function appendStencil(
   nodes: ParleyNode[],
   stencil: Stencil,
@@ -131,14 +145,5 @@ export function appendStencil(
   if (stencilLimitReached(nodes.length)) {
     return nodes;
   }
-  return [
-    ...nodes,
-    toFlowNode({
-      id,
-      type: stencil.type,
-      label: stencil.defaultLabel,
-      position,
-      ...(stencil.shape === undefined ? {} : { shape: stencil.shape }),
-    }),
-  ];
+  return [...nodes, toFlowNode(createStencilNode(stencil, position, id))];
 }

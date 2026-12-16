@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
-import type { DiagramDocument } from "@parley/shared";
+import type { DiagramDocument, DiagramOperation } from "@parley/shared";
 import {
   check,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -148,5 +149,23 @@ export const diagrams = pgTable(
     ),
     index("diagrams_workspace_id_idx").on(table.workspaceId),
     index("diagrams_created_by_idx").on(table.createdBy),
+  ],
+);
+
+export const diagramOperationReceipts = pgTable(
+  "diagram_operation_receipts",
+  {
+    diagramId: uuid("diagram_id")
+      .notNull()
+      .references(() => diagrams.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    opId: text("op_id").notNull(),
+    operation: jsonb("operation").$type<DiagramOperation>().notNull(),
+    version: integer("version").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.diagramId, table.actorId, table.opId] }),
   ],
 );

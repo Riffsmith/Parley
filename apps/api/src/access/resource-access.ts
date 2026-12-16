@@ -58,7 +58,7 @@ export async function findWorkspaceAccess(
  * diagram editing and collaboration routes.
  */
 export async function findDiagramAccess(
-  database: Database,
+  database: Pick<Database, "select">,
   diagramId: string,
   userId: string,
   expectedWorkspaceId?: string,
