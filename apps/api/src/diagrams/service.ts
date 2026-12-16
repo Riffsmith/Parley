@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type {
   DiagramDetail,
   DiagramDocument,
@@ -18,6 +18,7 @@ import {
   createEmptyDiagramDocument,
   INITIAL_DIAGRAM_VERSION,
 } from "./document.ts";
+import { DiagramVersionConflictError } from "./errors.ts";
 
 type DiagramRow = typeof diagrams.$inferSelect;
 
@@ -100,6 +101,78 @@ export async function createDiagram(
     throw new Error("Diagram insert returned no row");
   }
   return toDiagramDetail(row);
+}
+
+/**
+ * Commits a full-document save. The document was authoritatively validated
+ * before this call; `document.version` is the expected (last committed)
+ * version the client loaded and is never trusted as the next version.
+ *
+ * Access is checked first through findDiagramAccess so outsiders, missing
+ * diagrams and mismatched workspace/diagram pairs all raise the same
+ * DiagramNotFoundError. Inside one transaction the row is then locked with
+ * SELECT ... FOR UPDATE filtered by both diagram id and workspace id, which
+ * re-checks the parent relationship, serializes concurrent saves and lets the
+ * version comparison decide the winner before any write. This locked-write
+ * path is the single authoritative mutation point later operation/socket
+ * paths should reuse instead of writing to PostgreSQL directly.
+ */
+export async function saveDiagramDocument(
+  database: Database,
+  diagramId: string,
+  userId: string,
+  workspaceId: string,
+  document: DiagramDocument,
+): Promise<DiagramDetail> {
+  const access = await findDiagramAccess(
+    database,
+    diagramId,
+    userId,
+    workspaceId,
+  );
+  if (!access) {
+    throw new DiagramNotFoundError();
+  }
+  return database.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ version: diagrams.version })
+      .from(diagrams)
+      .where(
+        and(eq(diagrams.id, diagramId), eq(diagrams.workspaceId, workspaceId)),
+      )
+      .for("update")
+      .limit(1);
+    if (!locked) {
+      // The row disappeared or moved workspaces between access check and
+      // lock; report it exactly like the pre-check to avoid disclosure.
+      throw new DiagramNotFoundError();
+    }
+    if (locked.version !== document.version) {
+      // A stale expected version never touches data; concurrent saves
+      // serialize on the row lock and only the first one commits.
+      throw new DiagramVersionConflictError();
+    }
+    const nextVersion = locked.version + 1;
+    const nextDocument: DiagramDocument = { ...document, version: nextVersion };
+    const [updated] = await tx
+      .update(diagrams)
+      .set({
+        document: nextDocument,
+        version: nextVersion,
+        updatedAt: new Date(),
+      })
+      // Mirror the lock predicate (diagram id + workspace id) so the write is
+      // self-describing and cannot touch a row that moved workspaces; the
+      // primary-key id check is retained.
+      .where(
+        and(eq(diagrams.id, diagramId), eq(diagrams.workspaceId, workspaceId)),
+      )
+      .returning();
+    if (!updated) {
+      throw new Error("Diagram update returned no row");
+    }
+    return toDiagramDetail(updated);
+  });
 }
 
 export async function getDiagramForUser(

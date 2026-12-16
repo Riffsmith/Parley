@@ -26,6 +26,17 @@ export function createApp({ config, database }: CreateAppOptions) {
   });
 
   app.setErrorHandler((error: FastifyError, _request, reply) => {
+    // Body-too-large is a transport rejection distinct from malformed JSON:
+    // the request simply exceeds the route's bodyLimit. Map it to a sanitized
+    // 413 before the generic 500 path.
+    if (
+      typeof error.code === "string" &&
+      error.code === "FST_ERR_CTP_BODY_TOO_LARGE"
+    ) {
+      return reply
+        .code(413)
+        .send(errorBody("PAYLOAD_TOO_LARGE", "Request body is too large."));
+    }
     if (
       error.statusCode === 400 &&
       typeof error.code === "string" &&

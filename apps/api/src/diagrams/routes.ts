@@ -13,8 +13,17 @@ import type { Database } from "../db/client.ts";
 import { errorBody } from "../errors.ts";
 import { createRequireAuth } from "../auth/guards.ts";
 import { isUuid } from "../workspaces/validation.ts";
-import { createDiagram, getDiagramForUser, listDiagrams } from "./service.ts";
-import { validateDiagramNameInput } from "./validation.ts";
+import { DiagramVersionConflictError } from "./errors.ts";
+import {
+  createDiagram,
+  getDiagramForUser,
+  listDiagrams,
+  saveDiagramDocument,
+} from "./service.ts";
+import {
+  validateDiagramNameInput,
+  validateSaveDiagramInput,
+} from "./validation.ts";
 
 function requestUser(request: FastifyRequest): AuthUser {
   const user = request.authUser;
@@ -49,6 +58,16 @@ function sendDiagramError(
   }
   if (error instanceof DiagramNotFoundError) {
     return reply.code(404).send(errorBody("NOT_FOUND", "Diagram not found."));
+  }
+  if (error instanceof DiagramVersionConflictError) {
+    return reply
+      .code(409)
+      .send(
+        errorBody(
+          "VERSION_CONFLICT",
+          "This diagram changed since you loaded it. Reload and try again.",
+        ),
+      );
   }
   return null;
 }
@@ -154,6 +173,72 @@ export function registerDiagramRoutes(
           diagramId,
           user.id,
           workspaceId,
+        );
+        const response: DiagramResponse = { diagram };
+        return reply.code(200).send(response);
+      } catch (error) {
+        const handled = sendDiagramError(error, reply);
+        if (handled) {
+          return handled;
+        }
+        throw error;
+      }
+    },
+  );
+
+  // Full-document save with optimistic concurrency. The body carries only
+  // { document }; document.version is the last committed version the client
+  // loaded and acts as the expected version, never as the next version.
+  // Outsiders, missing diagrams and mismatched workspace/diagram pairs all
+  // produce the identical 404 above.
+  app.put(
+    "/api/workspaces/:workspaceId/diagrams/:diagramId",
+    // Route-specific transport bound: 4 MiB covers the documented document
+    // limits (500 nodes, 1000 edges, 200-character labels) with headroom for
+    // JSON overhead, so Fastify never rejects a valid save while the global
+    // 1 MiB default stays tight for every other route.
+    { preHandler: requireAuth, bodyLimit: 4 * 1024 * 1024 },
+    async (request, reply): Promise<FastifyReply> => {
+      const user = requestUser(request);
+      const workspaceId = uuidParam(request.params, "workspaceId");
+      const diagramId = uuidParam(request.params, "diagramId");
+      const fieldErrors: Record<string, string> = {};
+      if (!workspaceId) {
+        fieldErrors.workspaceId = "Enter a valid identifier.";
+      }
+      if (!diagramId) {
+        fieldErrors.diagramId = "Enter a valid identifier.";
+      }
+      if (!workspaceId || !diagramId) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              fieldErrors,
+            ),
+          );
+      }
+      const parsed = validateSaveDiagramInput(request.body);
+      if (!parsed.ok) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              parsed.fieldErrors,
+            ),
+          );
+      }
+      try {
+        const diagram = await saveDiagramDocument(
+          deps.database,
+          diagramId,
+          user.id,
+          workspaceId,
+          parsed.value,
         );
         const response: DiagramResponse = { diagram };
         return reply.code(200).send(response);

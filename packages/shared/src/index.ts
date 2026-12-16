@@ -56,6 +56,18 @@ export const workspaceLimits = {
 export const diagramLimits = {
   nameMinLength: 1,
   nameMaxLength: 120,
+  // Save-document bounds. They keep persisted documents small enough for one
+  // JSONB write and reject malformed client graphs before PostgreSQL sees them.
+  maxNodes: 500,
+  maxEdges: 1000,
+  elementIdMaxLength: 128,
+  labelMaxLength: 200,
+  colorTokenMaxLength: 32,
+  // Node coordinates are finite and inside this inclusive range. Diagrams may
+  // place elements at negative coordinates, so the range is symmetric.
+  coordinateLimit: 1_000_000,
+  // PostgreSQL integer maximum minus one, leaving room for the next version.
+  maxExpectedVersion: 2_147_483_646,
 } as const;
 
 export type WorkspaceRole = "owner" | "member";
@@ -153,6 +165,16 @@ export type DiagramDetail = DiagramSummary & {
 
 export type CreateDiagramRequest = {
   name: string;
+};
+
+/**
+ * Full-document save. `document.version` is the last committed version the
+ * client loaded and acts as the optimistic concurrency token; it must equal
+ * the stored row version. The server never trusts it as the next version and
+ * commits version + 1 in both the row and the returned document.
+ */
+export type SaveDiagramRequest = {
+  document: DiagramDocument;
 };
 
 export type DiagramListResponse = {

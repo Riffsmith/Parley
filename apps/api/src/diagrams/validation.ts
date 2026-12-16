@@ -1,10 +1,43 @@
 import type {
+  DiagramDocument,
+  DiagramEdge,
+  DiagramNode,
+  DiagramNodeType,
+} from "@parley/shared";
+import type {
   ValidationFailure,
   ValidationSuccess,
 } from "../auth/validation.ts";
 
 // Mirrors diagramLimits in @parley/shared.
 export const DIAGRAM_NAME_MAX_LENGTH = 120;
+
+// Save-document limits mirror diagramLimits in @parley/shared (kept local
+// because the API runs TypeScript sources directly through Node and does not
+// execute workspace TypeScript at runtime).
+export const DIAGRAM_MAX_NODES = 500;
+export const DIAGRAM_MAX_EDGES = 1000;
+export const DIAGRAM_ELEMENT_ID_MAX_LENGTH = 128;
+export const DIAGRAM_LABEL_MAX_LENGTH = 200;
+export const DIAGRAM_COLOR_TOKEN_MAX_LENGTH = 32;
+export const DIAGRAM_COORDINATE_LIMIT = 1_000_000;
+export const DIAGRAM_MAX_EXPECTED_VERSION = 2_147_483_646;
+
+// Diagram document v1 vocabulary. Mirrors DiagramNodeType and
+// DiagramShapeVariant in @parley/shared.
+const NODE_TYPES: readonly string[] = [
+  "shape",
+  "text",
+  "router",
+  "switch",
+  "firewall",
+  "server",
+  "database",
+  "api-service",
+];
+const SHAPE_VARIANTS: readonly string[] = ["rectangle", "ellipse"];
+// Bounded presentation token: lowercase word with optional dashes.
+const COLOR_TOKEN_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32,4 +65,427 @@ export function validateDiagramNameInput(
     };
   }
   return { ok: true, value: { name } };
+}
+
+function reportUnknownKeys(
+  value: Record<string, unknown>,
+  allowedKeys: readonly string[],
+  path: string,
+  fieldErrors: Record<string, string>,
+): void {
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.includes(key)) {
+      fieldErrors[`${path}.${key}`] = "This field is not supported.";
+    }
+  }
+}
+
+/** Validates an element id (node or edge): non-empty string within the limit. */
+function validateElementId(
+  value: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): boolean {
+  if (typeof value !== "string" || value.length === 0) {
+    fieldErrors[path] = "Enter an element id.";
+    return false;
+  }
+  if (value.length > DIAGRAM_ELEMENT_ID_MAX_LENGTH) {
+    fieldErrors[path] =
+      `Element ids must be at most ${DIAGRAM_ELEMENT_ID_MAX_LENGTH} characters.`;
+    return false;
+  }
+  return true;
+}
+
+function validateColorToken(
+  value: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): boolean {
+  if (typeof value !== "string") {
+    fieldErrors[path] = "Color must be a token string.";
+    return false;
+  }
+  if (
+    value.length > DIAGRAM_COLOR_TOKEN_MAX_LENGTH ||
+    !COLOR_TOKEN_PATTERN.test(value)
+  ) {
+    fieldErrors[path] =
+      `Color tokens must start with a lowercase letter and use only lowercase letters, digits and dashes, at most ${DIAGRAM_COLOR_TOKEN_MAX_LENGTH} characters.`;
+    return false;
+  }
+  return true;
+}
+
+function validatePosition(
+  value: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): boolean {
+  if (!isRecord(value)) {
+    fieldErrors[path] = "Position must contain x and y.";
+    return false;
+  }
+  reportUnknownKeys(value, ["x", "y"], path, fieldErrors);
+  let ok = true;
+  for (const axis of ["x", "y"] as const) {
+    const coordinate = value[axis];
+    if (
+      typeof coordinate !== "number" ||
+      !Number.isFinite(coordinate) ||
+      coordinate < -DIAGRAM_COORDINATE_LIMIT ||
+      coordinate > DIAGRAM_COORDINATE_LIMIT
+    ) {
+      fieldErrors[`${path}.${axis}`] =
+        `Coordinates must be finite numbers between -${DIAGRAM_COORDINATE_LIMIT} and ${DIAGRAM_COORDINATE_LIMIT}.`;
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+function validateLabel(
+  value: unknown,
+  required: boolean,
+  path: string,
+  fieldErrors: Record<string, string>,
+): boolean {
+  if (value === undefined) {
+    if (required) {
+      fieldErrors[path] = "Enter a label.";
+      return false;
+    }
+    return true;
+  }
+  if (typeof value !== "string" || value.length > DIAGRAM_LABEL_MAX_LENGTH) {
+    fieldErrors[path] =
+      `Labels must be strings of at most ${DIAGRAM_LABEL_MAX_LENGTH} characters.`;
+    return false;
+  }
+  return true;
+}
+
+/** Validates one node entry and rebuilds it canonically (no extra keys). */
+function validateNodeEntry(
+  entry: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): DiagramNode | null {
+  if (!isRecord(entry)) {
+    fieldErrors[path] = "Each node must be an object.";
+    return null;
+  }
+  // shape is allowed only for type "shape"; every other key outside the
+  // contract (UI state such as selected, data, width) is rejected.
+  const allowedKeys = ["id", "type", "position", "label", "colorToken"];
+  if (entry.type === "shape") {
+    allowedKeys.push("shape");
+  }
+  reportUnknownKeys(entry, allowedKeys, path, fieldErrors);
+
+  let ok = validateElementId(entry.id, `${path}.id`, fieldErrors);
+  if (typeof entry.type !== "string" || !NODE_TYPES.includes(entry.type)) {
+    fieldErrors[`${path}.type`] = "Choose a supported node type.";
+    ok = false;
+  }
+  if (!validatePosition(entry.position, `${path}.position`, fieldErrors)) {
+    ok = false;
+  }
+  // Node labels are required and may be empty.
+  if (!validateLabel(entry.label, true, `${path}.label`, fieldErrors)) {
+    ok = false;
+  }
+  if (entry.type === "shape") {
+    if (
+      typeof entry.shape !== "string" ||
+      !SHAPE_VARIANTS.includes(entry.shape)
+    ) {
+      fieldErrors[`${path}.shape`] = "Shapes must be rectangle or ellipse.";
+      ok = false;
+    }
+  }
+  if (entry.colorToken !== undefined) {
+    if (
+      !validateColorToken(entry.colorToken, `${path}.colorToken`, fieldErrors)
+    ) {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    return null;
+  }
+
+  const node: DiagramNode = {
+    id: entry.id as string,
+    type: entry.type as DiagramNodeType,
+    position: {
+      x: (entry.position as Record<string, unknown>).x as number,
+      y: (entry.position as Record<string, unknown>).y as number,
+    },
+    label: entry.label as string,
+  };
+  // shape exists only when it passed the type "shape" check above; a shape key
+  // on any other type was already rejected as unsupported.
+  if (entry.type === "shape") {
+    node.shape = entry.shape as NonNullable<DiagramNode["shape"]>;
+  }
+  if (entry.colorToken !== undefined) {
+    node.colorToken = entry.colorToken as string;
+  }
+  return node;
+}
+
+/** Validates one edge entry against the node id set of the same document. */
+function validateEdgeEntry(
+  entry: unknown,
+  path: string,
+  nodeIds: ReadonlySet<string>,
+  fieldErrors: Record<string, string>,
+): DiagramEdge | null {
+  if (!isRecord(entry)) {
+    fieldErrors[path] = "Each edge must be an object.";
+    return null;
+  }
+  reportUnknownKeys(
+    entry,
+    ["id", "source", "target", "label", "colorToken"],
+    path,
+    fieldErrors,
+  );
+
+  let ok = validateElementId(entry.id, `${path}.id`, fieldErrors);
+  for (const endpoint of ["source", "target"] as const) {
+    const value = entry[endpoint];
+    const endpointPath = `${path}.${endpoint}`;
+    if (
+      typeof value !== "string" ||
+      value.length === 0 ||
+      value.length > DIAGRAM_ELEMENT_ID_MAX_LENGTH
+    ) {
+      fieldErrors[endpointPath] = "Edges must connect two node ids.";
+      ok = false;
+      continue;
+    }
+    // Self-referencing edges are legal; dangling references are not.
+    if (!nodeIds.has(value)) {
+      fieldErrors[endpointPath] = "Edges must connect nodes in this diagram.";
+      ok = false;
+    }
+  }
+  // Edge labels are optional.
+  if (!validateLabel(entry.label, false, `${path}.label`, fieldErrors)) {
+    ok = false;
+  }
+  if (entry.colorToken !== undefined) {
+    if (
+      !validateColorToken(entry.colorToken, `${path}.colorToken`, fieldErrors)
+    ) {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    return null;
+  }
+
+  const edge: DiagramEdge = {
+    id: entry.id as string,
+    source: entry.source as string,
+    target: entry.target as string,
+  };
+  if (entry.label !== undefined) {
+    edge.label = entry.label as string;
+  }
+  if (entry.colorToken !== undefined) {
+    edge.colorToken = entry.colorToken as string;
+  }
+  return edge;
+}
+
+/**
+ * Validates one node/edge id list for global uniqueness across both kinds.
+ * Duplicate ids are reported at the duplicate's own path; nothing is dropped.
+ */
+function collectUniqueIds(
+  entries: readonly { id: string }[],
+  pathFor: (index: number) => string,
+  seen: Set<string>,
+  fieldErrors: Record<string, string>,
+): void {
+  entries.forEach((entry, index) => {
+    if (seen.has(entry.id)) {
+      fieldErrors[pathFor(index)] = "Element ids must be unique.";
+    } else {
+      seen.add(entry.id);
+    }
+  });
+}
+
+function validateNodes(
+  value: unknown,
+  fieldErrors: Record<string, string>,
+): DiagramNode[] | null {
+  if (!Array.isArray(value)) {
+    fieldErrors["document.nodes"] = "Nodes must be an array.";
+    return null;
+  }
+  if (value.length > DIAGRAM_MAX_NODES) {
+    fieldErrors["document.nodes"] =
+      `A diagram may contain at most ${DIAGRAM_MAX_NODES} nodes.`;
+    return null;
+  }
+  const nodes: DiagramNode[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const node = validateNodeEntry(
+      value[index],
+      `document.nodes[${index}]`,
+      fieldErrors,
+    );
+    if (!node) {
+      return null;
+    }
+    nodes.push(node);
+  }
+  return nodes;
+}
+
+function validateEdges(
+  value: unknown,
+  nodeIds: ReadonlySet<string>,
+  fieldErrors: Record<string, string>,
+): DiagramEdge[] | null {
+  if (!Array.isArray(value)) {
+    fieldErrors["document.edges"] = "Edges must be an array.";
+    return null;
+  }
+  if (value.length > DIAGRAM_MAX_EDGES) {
+    fieldErrors["document.edges"] =
+      `A diagram may contain at most ${DIAGRAM_MAX_EDGES} edges.`;
+    return null;
+  }
+  const edges: DiagramEdge[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const edge = validateEdgeEntry(
+      value[index],
+      `document.edges[${index}]`,
+      nodeIds,
+      fieldErrors,
+    );
+    if (!edge) {
+      return null;
+    }
+    edges.push(edge);
+  }
+  return edges;
+}
+
+/**
+ * Validates a raw diagram document value (the body's `document` field) and
+ * rebuilds it canonically: exactly the contract keys, in the shared shapes.
+ * Nothing is trimmed, deduplicated or repaired; any deviation is a field
+ * error. Returns null after recording at least one field error.
+ */
+function validateDiagramDocument(
+  value: Record<string, unknown>,
+  fieldErrors: Record<string, string>,
+): DiagramDocument | null {
+  reportUnknownKeys(
+    value,
+    ["schemaVersion", "version", "nodes", "edges"],
+    "document",
+    fieldErrors,
+  );
+
+  if (value.schemaVersion !== 1) {
+    fieldErrors["document.schemaVersion"] = "Schema version must be 1.";
+  }
+  // version is the last committed version the client loaded: the optimistic
+  // concurrency token. It must be a valid committed version number, never a
+  // free-form next version.
+  if (
+    typeof value.version !== "number" ||
+    !Number.isInteger(value.version) ||
+    value.version < 1 ||
+    value.version > DIAGRAM_MAX_EXPECTED_VERSION
+  ) {
+    fieldErrors["document.version"] =
+      `Version must be a whole number between 1 and ${DIAGRAM_MAX_EXPECTED_VERSION}.`;
+  }
+
+  const nodes = validateNodes(value.nodes, fieldErrors);
+  if (!nodes) {
+    return null;
+  }
+  const nodeIds = new Set(nodes.map((node) => node.id));
+  const edges = validateEdges(value.edges, nodeIds, fieldErrors);
+  if (!edges) {
+    return null;
+  }
+
+  // Ids are unique across nodes and edges together.
+  const seenIds = new Set<string>();
+  collectUniqueIds(
+    nodes,
+    (index) => `document.nodes[${index}].id`,
+    seenIds,
+    fieldErrors,
+  );
+  collectUniqueIds(
+    edges,
+    (index) => `document.edges[${index}].id`,
+    seenIds,
+    fieldErrors,
+  );
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return null;
+  }
+  return {
+    schemaVersion: 1,
+    version: value.version as number,
+    nodes,
+    edges,
+  };
+}
+
+/**
+ * Validates a full-document save request body ({ document: DiagramDocument }
+ * and nothing else). The document's embedded version is the expected version
+ * the server compares against the stored row; it is never trusted as the next
+ * version. Reusable by later socket/operation mutation paths.
+ */
+export function validateSaveDiagramInput(
+  body: unknown,
+): ValidationSuccess<DiagramDocument> | ValidationFailure {
+  // Null-prototype error map: a JSON body can carry an own enumerable
+  // "__proto__" key (JSON.parse produces one). Writing such a key onto a
+  // plain {} would hit the Object.prototype setter instead of recording an
+  // own error, silently accepting the unsupported key. With a null
+  // prototype every assignment is a plain own-property write, so each
+  // unknown key always produces a recorded field error.
+  const fieldErrors: Record<string, string> = Object.create(null);
+  if (!isRecord(body)) {
+    return {
+      ok: false,
+      fieldErrors: { form: "Request body must be a JSON object." },
+    };
+  }
+  // The only supported body key is document; anything else (for example a
+  // root-level workspaceId or client metadata) is rejected.
+  for (const key of Object.keys(body)) {
+    if (key !== "document") {
+      fieldErrors[key] = "This field is not supported.";
+    }
+  }
+  if (!isRecord(body.document)) {
+    fieldErrors.document ??= "Submit a diagram document.";
+  }
+  let document: DiagramDocument | null = null;
+  if (isRecord(body.document)) {
+    document = validateDiagramDocument(body.document, fieldErrors);
+  }
+  if (!document || Object.keys(fieldErrors).length > 0) {
+    return { ok: false, fieldErrors };
+  }
+  return { ok: true, value: document };
 }

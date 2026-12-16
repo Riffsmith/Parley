@@ -15,6 +15,8 @@ Date: 2026-12-15
 
 **Consequences and trade-offs.** Single server and explicit resync.
 
+**Implementation notes (S3A).** Day 1 editing persists through the version-checked full-document save in `apps/api/src/diagrams/service.ts`; validation lives in `diagrams/validation.ts`. S5 operations must call that same validation and locked persist path, adding operation idempotency/receipts around it, rather than introducing a second PostgreSQL write path. The protocol's element-level operations and conflict rules are not implemented in S3A.
+
 **Reconsider when.** Requirement for offline or multi-instance operation.
 
 **Related.** [Technical contract](../architecture/realtime-protocol.md).

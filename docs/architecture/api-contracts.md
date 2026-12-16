@@ -1,6 +1,6 @@
 # api contracts
 
-Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Planned for later: POST `/api/diagrams/:id/operations` (S3), and under diagrams `/threads` with nested replies/resolution, `/revisions` and comparison, and `/decisions`. Finalize those route schemas in their owning session.
+Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Planned for later: under diagrams `/threads` with nested replies/resolution, `/revisions` and comparison, and `/decisions`. S5 realtime operations must reuse the S3A validation and locked-write service; finalize their protocol in S5. Finalize those route schemas in their owning session.
 
 ## Implemented S1 contracts
 
@@ -12,7 +12,7 @@ Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth
 
 `AuthUser` is `{id: string (UUID), email: string (normalized lowercase), displayName: string, createdAt: string (ISO-8601 UTC)}`. Password hashes and session token hashes never appear in responses.
 
-Errors use `{error:{code,message}}` and optional `fieldErrors` (`Record<string,string>`). Additional implemented codes: `INVALID_REQUEST` (malformed JSON), `INVALID_CONTENT_TYPE` (`400`), `FORBIDDEN_ORIGIN` (`403`), `RATE_LIMITED` (`429`), `NOT_FOUND` (`404`), `FORBIDDEN` (`403`, owner-only action), `USER_NOT_FOUND` (`404`), `ALREADY_MEMBER` (`409`), `INTERNAL_ERROR` (`500`, sanitized). Use `400` invalid, `401` no session, `403` forbidden origin/owner action, `404` inaccessible resource and `409` conflicts. Maintain the same envelope for future routes.
+Errors use `{error:{code,message}}` and optional `fieldErrors` (`Record<string,string>`). Additional implemented codes: `INVALID_REQUEST` (malformed JSON), `INVALID_CONTENT_TYPE` (`400`), `FORBIDDEN_ORIGIN` (`403`), `RATE_LIMITED` (`429`), `NOT_FOUND` (`404`), `FORBIDDEN` (`403`, owner-only action), `USER_NOT_FOUND` (`404`), `ALREADY_MEMBER` (`409`), `PAYLOAD_TOO_LARGE` (`413`, oversized request body), `INTERNAL_ERROR` (`500`, sanitized). Use `400` invalid, `401` no session, `403` forbidden origin/owner action, `404` inaccessible resource, `409` conflicts, `413` oversized body and `500` unexpected failure. Maintain the same envelope for future routes.
 
 ## Implemented S2A contracts
 
@@ -40,7 +40,20 @@ Diagram endpoints (workspace membership required; owners and ordinary members ma
 - `GET /api/workspaces/:workspaceId/diagrams/:diagramId` → `200 {diagram: DiagramDetail}` only when the user belongs to `workspaceId` and the diagram belongs to that same workspace. `400 VALIDATION_ERROR` (`fieldErrors.workspaceId`/`diagramId`); `404 NOT_FOUND` with `"Diagram not found."` for nonexistent/inaccessible diagrams or mismatched workspace/diagram identifiers (identical response in all cases).
 - `GET /api/diagrams/:id` → `200 {diagram: DiagramDetail}` when the user is a member of the diagram's actual parent workspace. `400 VALIDATION_ERROR`; `404 NOT_FOUND` with `"Diagram not found."` for nonexistent diagrams or outsiders (identical response).
 
-No diagram mutation, deletion, autosave or synchronization endpoint exists in S2A.
+No diagram mutation exists in S2A; S3A adds the single version-checked save below.
+
+## Implemented S3A contract
+
+`PUT /api/workspaces/:workspaceId/diagrams/:diagramId` — authenticated, same-origin and JSON. Body `{document: DiagramDocument}` where `document` is the v1 document `{schemaVersion: 1, version, nodes, edges}`. `document.version` is the last committed version the client loaded and is the expected version; there is no separate expected-version field and no other request shape. `document.version` must equal the stored row version.
+
+- Success: `200 {diagram: DiagramDetail}` from the committed row. `diagram.version` and `diagram.document.version` both advance by exactly one together, `updatedAt` refreshes, and the returned nodes/edges are the validated submitted nodes/edges. Owners and ordinary members may save.
+- `400 VALIDATION_ERROR` with `fieldErrors` for malformed `workspaceId`/`diagramId` or an invalid body/document. Validation covers required fields, supported node types and shape variants, finite in-range positions, node/edge/label/ID/color bounds, unique element IDs across the document, edge endpoints that reference existing node IDs, and unsupported keys at document/node/edge/position level. Invalid documents are never repaired or partially saved.
+- `401 UNAUTHENTICATED`; `403 FORBIDDEN_ORIGIN`; `400 INVALID_CONTENT_TYPE`; `400 INVALID_REQUEST` for malformed JSON; `413 PAYLOAD_TOO_LARGE` with `"Request body is too large."` above the save route's 4 MiB body limit (existing global rules, with a route-specific limit that covers the documented document bounds).
+- `404 NOT_FOUND` with `"Diagram not found."` for an outsider, a nonexistent diagram, or a mismatched workspace/diagram pair. All three responses are identical and disclose nothing.
+- `409 VERSION_CONFLICT` with `"This diagram changed since you loaded it. Reload and try again."` when `document.version` is stale. The transaction rolls back and the newer document is unchanged.
+- Concurrent saves using the same expected version cannot both succeed: the row lock serializes them and the later transaction observes the incremented version.
+
+The save transaction is the authoritative write path. S5 realtime operations must extend or reuse the same validation and locked persist service rather than writing diagram JSONB directly.
 
 ## Cross-cutting rules (S1)
 
