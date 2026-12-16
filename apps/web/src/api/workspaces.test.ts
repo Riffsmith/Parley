@@ -169,6 +169,20 @@ describe("workspace detail API", () => {
     );
   });
 
+  test("rejects a response describing another workspace", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ workspace: SHARED_WORKSPACE })),
+    );
+
+    const result = await getWorkspace(WORKSPACE_ID);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("INVALID_RESPONSE");
+    }
+  });
+
   test("surfaces session expiry without treating it as a network failure", async () => {
     vi.stubGlobal(
       "fetch",

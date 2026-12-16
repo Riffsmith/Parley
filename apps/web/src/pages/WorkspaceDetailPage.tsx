@@ -3,9 +3,12 @@ import { ArrowLeft } from "lucide-react";
 import type { WorkspaceSummary } from "@parley/shared";
 import type { ApiError } from "../api/client.ts";
 import { FormAlert } from "../components/FormAlert.tsx";
+import { DiagramsSection } from "../components/DiagramsSection.tsx";
+import { MembersSection } from "../components/MembersSection.tsx";
 import { Link } from "../router.tsx";
 import {
   formatWorkspaceUpdatedAt,
+  isRetryableError,
   workspaceErrorMessage,
   workspaceRoleLabel,
 } from "../workspaces/presentation.ts";
@@ -16,6 +19,11 @@ type DetailState =
   | { status: "ready"; workspace: WorkspaceSummary }
   | { status: "error"; error: ApiError };
 
+/**
+ * The workspace interior. The workspace detail drives the heading and the
+ * members section permission; diagrams and members each own their request
+ * state so one failing section never erases the other.
+ */
 export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
   const { getWorkspace } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -32,6 +40,9 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
         return;
       }
       if (!result.ok) {
+        if (result.error.status === 401) {
+          return;
+        }
         setState({ status: "error", error: result.error });
         return;
       }
@@ -75,14 +86,15 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
         <div className="mt-8">
           <h1 className="text-page text-text-primary">Workspace unavailable</h1>
           <div className="mt-4">
-            {state.error.status === 0 || state.error.status >= 500 ? (
-              <FormAlert
-                message={workspaceErrorMessage(state.error)}
-                retryAction={() => setReloadGeneration((value) => value + 1)}
-              />
-            ) : (
-              <FormAlert message={workspaceErrorMessage(state.error)} />
-            )}
+            <FormAlert
+              message={workspaceErrorMessage(state.error)}
+              {...(isRetryableError(state.error)
+                ? {
+                    retryAction: () =>
+                      setReloadGeneration((value) => value + 1),
+                  }
+                : {})}
+            />
           </div>
         </div>
       ) : null}
@@ -114,10 +126,13 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
             </div>
           </dl>
 
-          <p className="mt-6 max-w-[640px] text-body text-text-secondary">
-            This stage shows workspace details only. Diagram and member
-            management controls are not available yet.
-          </p>
+          <div className="mt-10 space-y-10">
+            <DiagramsSection workspaceId={workspaceId} />
+            <MembersSection
+              workspaceId={workspaceId}
+              role={state.workspace.role}
+            />
+          </div>
         </>
       ) : null}
     </section>

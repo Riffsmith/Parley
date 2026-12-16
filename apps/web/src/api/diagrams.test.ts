@@ -1,0 +1,422 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { createDiagram, getDiagram, listDiagrams } from "./diagrams.ts";
+
+const WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
+const OTHER_WORKSPACE_ID = "55555555-5555-4555-8555-555555555555";
+const DIAGRAM_ID = "33333333-3333-4333-8333-333333333333";
+const CREATOR_ID = "11111111-1111-4111-8111-111111111111";
+
+const EMPTY_DOCUMENT = {
+  schemaVersion: 1,
+  version: 1,
+  nodes: [],
+  edges: [],
+};
+
+const DIAGRAM_SUMMARY = {
+  id: DIAGRAM_ID,
+  workspaceId: WORKSPACE_ID,
+  name: "Checkout topology",
+  createdBy: CREATOR_ID,
+  version: 1,
+  createdAt: "2026-12-15T10:00:00.000Z",
+  updatedAt: "2026-12-16T11:00:00.000Z",
+};
+
+const DIAGRAM_DETAIL = {
+  ...DIAGRAM_SUMMARY,
+  document: EMPTY_DOCUMENT,
+};
+
+const DOCUMENT_WITH_ELEMENTS = {
+  schemaVersion: 1,
+  version: 3,
+  nodes: [
+    {
+      id: "node-1",
+      type: "router",
+      position: { x: 12.5, y: -4 },
+      label: "Core router",
+    },
+    {
+      id: "node-2",
+      type: "text",
+      position: { x: 0, y: 0 },
+      label: "Note",
+      shape: "rectangle",
+      colorToken: "accent",
+    },
+  ],
+  edges: [{ id: "edge-1", source: "node-1", target: "node-2", label: "link" }],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function errorResponse(
+  status: number,
+  code: string,
+  message: string,
+  fieldErrors?: Record<string, string>,
+): Response {
+  return jsonResponse(
+    { error: { code, message, ...(fieldErrors ? { fieldErrors } : {}) } },
+    status,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("diagram list API", () => {
+  test("uses the same-origin GET and preserves server order", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        diagrams: [
+          {
+            ...DIAGRAM_SUMMARY,
+            id: "44444444-4444-4444-8444-444444444444",
+            name: "Newer diagram",
+            updatedAt: "2026-12-16T12:00:00.000Z",
+          },
+          DIAGRAM_SUMMARY,
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await listDiagrams(WORKSPACE_ID);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.diagrams).toHaveLength(2);
+      expect(result.data.diagrams[0]?.name).toBe("Newer diagram");
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/workspaces/${WORKSPACE_ID}/diagrams`,
+      expect.objectContaining({
+        method: "GET",
+        credentials: "same-origin",
+      }),
+    );
+  });
+
+  test("rejects a successful non-200 response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ diagrams: [] }, 201)),
+    );
+
+    const result = await listDiagrams(WORKSPACE_ID);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("INVALID_RESPONSE");
+    }
+  });
+
+  test("maps validation and outsider 404 errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        errorResponse(
+          400,
+          "VALIDATION_ERROR",
+          "Check the highlighted fields.",
+          { id: "Enter a valid identifier." },
+        ),
+      ),
+    );
+    const badRequest = await listDiagrams("not-a-uuid");
+    expect(badRequest.ok).toBe(false);
+    if (!badRequest.ok) {
+      expect(badRequest.error.code).toBe("VALIDATION_ERROR");
+      expect(badRequest.error.fieldErrors).toEqual({
+        id: "Enter a valid identifier.",
+      });
+    }
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        errorResponse(404, "NOT_FOUND", "Workspace not found."),
+      ),
+    );
+    const outsider = await listDiagrams(WORKSPACE_ID);
+    expect(outsider).toEqual({
+      ok: false,
+      error: {
+        status: 404,
+        code: "NOT_FOUND",
+        message: "Workspace not found.",
+      },
+    });
+  });
+
+  test("surfaces session expiry", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        errorResponse(401, "UNAUTHENTICATED", "Sign in to continue."),
+      ),
+    );
+
+    const result = await listDiagrams(WORKSPACE_ID);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.status).toBe(401);
+      expect(result.error.code).toBe("UNAUTHENTICATED");
+    }
+  });
+});
+
+describe("diagram create API", () => {
+  test("posts the trimmed name and requires a 201 detail response", async () => {
+    let capturedInit: RequestInit | undefined;
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      capturedInit = args[1];
+      return jsonResponse({ diagram: DIAGRAM_DETAIL }, 201);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await createDiagram(WORKSPACE_ID, {
+      name: "  Checkout topology  ",
+    });
+
+    expect(result).toEqual({ ok: true, data: { diagram: DIAGRAM_DETAIL } });
+    expect(capturedInit?.method).toBe("POST");
+    expect(capturedInit?.credentials).toBe("same-origin");
+    expect(JSON.parse(String(capturedInit?.body))).toEqual({
+      name: "Checkout topology",
+    });
+  });
+
+  test("rejects a successful non-201 response and validation errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ diagram: DIAGRAM_DETAIL }, 200)),
+    );
+    const wrongStatus = await createDiagram(WORKSPACE_ID, { name: "X" });
+    expect(wrongStatus.ok).toBe(false);
+    if (!wrongStatus.ok) {
+      expect(wrongStatus.error.code).toBe("INVALID_RESPONSE");
+    }
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        errorResponse(
+          400,
+          "VALIDATION_ERROR",
+          "Check the highlighted fields.",
+          { name: "Enter a diagram name." },
+        ),
+      ),
+    );
+    const invalid = await createDiagram(WORKSPACE_ID, { name: "" });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      expect(invalid.error.code).toBe("VALIDATION_ERROR");
+      expect(invalid.error.fieldErrors).toEqual({
+        name: "Enter a diagram name.",
+      });
+    }
+  });
+
+  test("rejects a created response paired with another workspace", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { diagram: { ...DIAGRAM_DETAIL, workspaceId: OTHER_WORKSPACE_ID } },
+          201,
+        ),
+      ),
+    );
+
+    const result = await createDiagram(WORKSPACE_ID, { name: "X" });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("INVALID_RESPONSE");
+    }
+  });
+});
+
+describe("diagram nested retrieval API", () => {
+  test("requests the encoded nested path and narrows the detail", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ diagram: DIAGRAM_DETAIL }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+
+    expect(result).toEqual({ ok: true, data: { diagram: DIAGRAM_DETAIL } });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/workspaces/${WORKSPACE_ID}/diagrams/${DIAGRAM_ID}`,
+      expect.objectContaining({
+        method: "GET",
+        credentials: "same-origin",
+      }),
+    );
+  });
+
+  test("parses document elements and counts them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: DOCUMENT_WITH_ELEMENTS,
+          },
+        }),
+      ),
+    );
+
+    const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const document = result.data.diagram.document;
+      expect(document.nodes).toHaveLength(2);
+      expect(document.nodes[0]).toEqual({
+        id: "node-1",
+        type: "router",
+        position: { x: 12.5, y: -4 },
+        label: "Core router",
+      });
+      expect(document.nodes[1]?.shape).toBe("rectangle");
+      expect(document.edges).toHaveLength(1);
+      expect(document.nodes.length + document.edges.length).toBe(3);
+    }
+  });
+
+  test("maps outsider and mismatched-pair 404s identically", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => errorResponse(404, "NOT_FOUND", "Diagram not found.")),
+    );
+
+    const outsider = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+    const mismatched = await getDiagram(OTHER_WORKSPACE_ID, DIAGRAM_ID);
+
+    for (const result of [outsider, mismatched]) {
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          status: 404,
+          code: "NOT_FOUND",
+          message: "Diagram not found.",
+        },
+      });
+    }
+  });
+
+  test("rejects mismatched response identifiers as invalid responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_DETAIL,
+            id: "44444444-4444-4444-8444-444444444444",
+          },
+        }),
+      ),
+    );
+
+    const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("INVALID_RESPONSE");
+    }
+  });
+
+  test("rejects malformed documents and version mismatches", async () => {
+    const malformed: unknown[] = [
+      // summary version does not match document version
+      {
+        diagram: {
+          ...DIAGRAM_DETAIL,
+          document: { ...EMPTY_DOCUMENT, version: 2 },
+        },
+      },
+      // invalid schema version
+      {
+        diagram: {
+          ...DIAGRAM_DETAIL,
+          document: { ...EMPTY_DOCUMENT, schemaVersion: 2 },
+        },
+      },
+      // non-integer document version
+      {
+        diagram: {
+          ...DIAGRAM_DETAIL,
+          document: { ...EMPTY_DOCUMENT, version: 1.5 },
+        },
+      },
+      // nodes is not an array
+      {
+        diagram: {
+          ...DIAGRAM_DETAIL,
+          document: { ...EMPTY_DOCUMENT, nodes: "none" },
+        },
+      },
+      // a node without a position
+      {
+        diagram: {
+          ...DIAGRAM_DETAIL,
+          version: 2,
+          document: {
+            ...EMPTY_DOCUMENT,
+            version: 2,
+            nodes: [{ id: "node-1", type: "router", label: "x" }],
+          },
+        },
+      },
+      // a node with an unknown type
+      {
+        diagram: {
+          ...DIAGRAM_DETAIL,
+          version: 2,
+          document: {
+            ...EMPTY_DOCUMENT,
+            version: 2,
+            nodes: [
+              {
+                id: "node-1",
+                type: "mystery",
+                position: { x: 0, y: 0 },
+                label: "x",
+              },
+            ],
+          },
+        },
+      },
+      // a document is missing entirely
+      { diagram: { ...DIAGRAM_SUMMARY } },
+    ];
+
+    for (const body of malformed) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => jsonResponse(body)),
+      );
+      const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("INVALID_RESPONSE");
+      }
+    }
+  });
+});

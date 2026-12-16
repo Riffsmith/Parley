@@ -8,12 +8,26 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { WorkspaceSummary } from "@parley/shared";
+import type {
+  DiagramDetail,
+  DiagramSummary,
+  WorkspaceMember,
+  WorkspaceSummary,
+} from "@parley/shared";
 import {
   createWorkspace as createWorkspaceRequest,
   getWorkspace as getWorkspaceRequest,
   listWorkspaces as listWorkspacesRequest,
 } from "../api/workspaces.ts";
+import {
+  addMember as addMemberRequest,
+  listMembers as listMembersRequest,
+} from "../api/members.ts";
+import {
+  createDiagram as createDiagramRequest,
+  getDiagram as getDiagramRequest,
+  listDiagrams as listDiagramsRequest,
+} from "../api/diagrams.ts";
 import type { ApiError, ApiResult } from "../api/client.ts";
 
 export type WorkspaceListStatus = "loading" | "ready" | "error";
@@ -34,9 +48,41 @@ type WorkspaceContextValue = {
     workspaceId: string,
     signal?: AbortSignal,
   ) => Promise<ApiResult<WorkspaceSummary>>;
+  /**
+   * Member and diagram requests return their result to the calling section,
+   * which owns its own loading/empty/error state. They never feed the
+   * workspace list state above.
+   */
+  listMembers: (
+    workspaceId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<WorkspaceMember[]>>;
+  addMember: (
+    workspaceId: string,
+    email: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<WorkspaceMember>>;
+  listDiagrams: (
+    workspaceId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<DiagramSummary[]>>;
+  createDiagram: (
+    workspaceId: string,
+    name: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<DiagramDetail>>;
+  getDiagram: (
+    workspaceId: string,
+    diagramId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<DiagramDetail>>;
 };
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+
+/** One slot per logical operation so a newer request supersedes an older one. */
+type OperationKind =
+  "members" | "add-member" | "diagrams" | "create-diagram" | "diagram-detail";
 
 function cancelledResult(): ApiResult<never> {
   return {
@@ -72,9 +118,65 @@ export function WorkspaceProvider({
   const listAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
   const createAbortRef = useRef<AbortController | null>(null);
+  const operationGenerationsRef = useRef<Record<OperationKind, number>>({
+    members: 0,
+    "add-member": 0,
+    diagrams: 0,
+    "create-diagram": 0,
+    "diagram-detail": 0,
+  });
+  const operationAbortRefs = useRef<
+    Partial<Record<OperationKind, AbortController>>
+  >({});
 
   currentUserIdRef.current = userId;
   onSessionExpiredRef.current = onSessionExpired;
+
+  /**
+   * Shared guard for member/diagram requests: aborts the previous request of
+   * the same kind, bridges caller cancellation, routes any 401 through the
+   * session-expiry boundary, and drops stale results after unmount, account
+   * change or a newer request.
+   */
+  const guardedOperation = useCallback(
+    async <T,>(
+      kind: OperationKind,
+      run: (signal: AbortSignal) => Promise<ApiResult<T>>,
+      callerSignal?: AbortSignal,
+    ): Promise<ApiResult<T>> => {
+      const generation = ++operationGenerationsRef.current[kind];
+      operationAbortRefs.current[kind]?.abort();
+      const controller = new AbortController();
+      operationAbortRefs.current[kind] = controller;
+
+      const abortFromCaller = () => controller.abort();
+      if (callerSignal?.aborted) {
+        controller.abort();
+      } else {
+        callerSignal?.addEventListener("abort", abortFromCaller, {
+          once: true,
+        });
+      }
+
+      const result = await run(controller.signal);
+      callerSignal?.removeEventListener("abort", abortFromCaller);
+      if (
+        !mountedRef.current ||
+        generation !== operationGenerationsRef.current[kind] ||
+        currentUserIdRef.current !== userId
+      ) {
+        return cancelledResult();
+      }
+      if (!result.ok) {
+        if (result.error.status === 401) {
+          onSessionExpiredRef.current(userId);
+        }
+        return result;
+      }
+      return result;
+    },
+    [userId],
+  );
 
   const loadWorkspaces = useCallback(async (): Promise<void> => {
     const generation = ++listGenerationRef.current;
@@ -198,6 +300,101 @@ export function WorkspaceProvider({
     [userId],
   );
 
+  const listMembers = useCallback(
+    async (
+      workspaceId: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<WorkspaceMember[]>> => {
+      return guardedOperation<WorkspaceMember[]>(
+        "members",
+        (requestSignal) =>
+          listMembersRequest(workspaceId, requestSignal).then((response) =>
+            response.ok ? { ok: true, data: response.data.members } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
+  const addMember = useCallback(
+    async (
+      workspaceId: string,
+      email: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<WorkspaceMember>> => {
+      return guardedOperation<WorkspaceMember>(
+        "add-member",
+        (requestSignal) =>
+          addMemberRequest(workspaceId, { email }, requestSignal).then(
+            (response) =>
+              response.ok ? { ok: true, data: response.data.member } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
+  const listDiagrams = useCallback(
+    async (
+      workspaceId: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<DiagramSummary[]>> => {
+      return guardedOperation(
+        "diagrams",
+        (requestSignal) =>
+          listDiagramsRequest(workspaceId, requestSignal).then((response) =>
+            response.ok ? { ok: true, data: response.data.diagrams } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
+  const createDiagram = useCallback(
+    async (
+      workspaceId: string,
+      name: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<DiagramDetail>> => {
+      return guardedOperation(
+        "create-diagram",
+        (requestSignal) =>
+          createDiagramRequest(workspaceId, { name }, requestSignal).then(
+            (response) =>
+              response.ok
+                ? { ok: true, data: response.data.diagram }
+                : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
+  const getDiagram = useCallback(
+    async (
+      workspaceId: string,
+      diagramId: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<DiagramDetail>> => {
+      return guardedOperation(
+        "diagram-detail",
+        (requestSignal) =>
+          getDiagramRequest(workspaceId, diagramId, requestSignal).then(
+            (response) =>
+              response.ok
+                ? { ok: true, data: response.data.diagram }
+                : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     void loadWorkspaces();
@@ -210,6 +407,12 @@ export function WorkspaceProvider({
       listAbortRef.current?.abort();
       detailAbortRef.current?.abort();
       createAbortRef.current?.abort();
+      for (const kind of Object.keys(
+        operationGenerationsRef.current,
+      ) as OperationKind[]) {
+        operationGenerationsRef.current[kind] += 1;
+        operationAbortRefs.current[kind]?.abort();
+      }
     };
   }, [loadWorkspaces]);
 
@@ -221,6 +424,11 @@ export function WorkspaceProvider({
       loadWorkspaces,
       createWorkspace,
       getWorkspace,
+      listMembers,
+      addMember,
+      listDiagrams,
+      createDiagram,
+      getDiagram,
     }),
     [
       state.status,
@@ -229,6 +437,11 @@ export function WorkspaceProvider({
       loadWorkspaces,
       createWorkspace,
       getWorkspace,
+      listMembers,
+      addMember,
+      listDiagrams,
+      createDiagram,
+      getDiagram,
     ],
   );
 

@@ -5,6 +5,7 @@ import { AppShell } from "./components/AppShell.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
+import { DiagramDetailPage } from "./pages/DiagramDetailPage.tsx";
 import { WorkspaceDetailPage } from "./pages/WorkspaceDetailPage.tsx";
 import { WorkspacesPage } from "./pages/WorkspacesPage.tsx";
 import {
@@ -52,8 +53,20 @@ function ProtectedApplication() {
     >
       <AppShell user={auth.user} onLogout={auth.logout}>
         {route.kind === "workspaces" ? <WorkspacesPage /> : null}
+        {/* Key by route ids so a workspace or diagram change always mounts a
+            fresh page instead of reusing stale section state. */}
         {route.kind === "workspace" ? (
-          <WorkspaceDetailPage workspaceId={route.workspaceId} />
+          <WorkspaceDetailPage
+            key={route.workspaceId}
+            workspaceId={route.workspaceId}
+          />
+        ) : null}
+        {route.kind === "diagram" ? (
+          <DiagramDetailPage
+            key={`${route.workspaceId}/${route.diagramId}`}
+            workspaceId={route.workspaceId}
+            diagramId={route.diagramId}
+          />
         ) : null}
       </AppShell>
     </WorkspaceProvider>
@@ -84,7 +97,7 @@ function AppRoutes() {
     }
 
     const returnTo =
-      route.kind === "workspace"
+      route.kind === "workspace" || route.kind === "diagram"
         ? route.path
         : route.kind === "workspaces"
           ? "/workspaces"

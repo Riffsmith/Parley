@@ -128,9 +128,11 @@ export function AppShell({
 
               <ul className="mt-1 space-y-0.5">
                 {workspaces.map((workspace) => {
+                  // Highlight the workspace on its detail and diagram routes.
                   const isCurrent =
-                    route.kind === "workspace" &&
-                    route.workspaceId === workspace.id;
+                    route.kind === "workspace" || route.kind === "diagram"
+                      ? route.workspaceId === workspace.id
+                      : false;
                   return (
                     <li key={workspace.id}>
                       <Link

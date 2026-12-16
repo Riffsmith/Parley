@@ -18,6 +18,12 @@ export type RouteMatch =
   | { kind: "register"; path: "/register" }
   | { kind: "workspaces"; path: "/workspaces" }
   | { kind: "workspace"; path: RoutePath; workspaceId: string }
+  | {
+      kind: "diagram";
+      path: RoutePath;
+      workspaceId: string;
+      diagramId: string;
+    }
   | { kind: "not-found"; path: string };
 
 export type NavigationOptions = {
@@ -69,29 +75,63 @@ export function matchRoute(pathname: string): RouteMatch {
     return { kind: "workspaces", path: "/workspaces" };
   }
   if (normalized.startsWith("/workspaces/")) {
-    const rawSegment = normalized.slice("/workspaces/".length);
-    const workspaceId = safeDecodeSegment(rawSegment);
-    if (
-      workspaceId === null ||
-      workspaceId.length === 0 ||
-      workspaceId.includes("/") ||
-      workspaceId.includes("\\")
-    ) {
-      return { kind: "not-found", path: normalized };
+    const rawSegments = normalized.slice("/workspaces/".length).split("/");
+    if (rawSegments.length === 1) {
+      const workspaceId = decodeIdSegment(rawSegments[0] ?? "");
+      if (workspaceId === null) {
+        return { kind: "not-found", path: normalized };
+      }
+      return {
+        kind: "workspace",
+        path: `/workspaces/${rawSegments[0]}`,
+        workspaceId,
+      };
     }
-    return {
-      kind: "workspace",
-      path: `/workspaces/${rawSegment}`,
-      workspaceId,
-    };
+    if (
+      rawSegments.length === 3 &&
+      rawSegments[1] === "diagrams" &&
+      rawSegments[2] !== ""
+    ) {
+      const workspaceId = decodeIdSegment(rawSegments[0] ?? "");
+      const diagramId = decodeIdSegment(rawSegments[2] ?? "");
+      if (workspaceId !== null && diagramId !== null) {
+        return {
+          kind: "diagram",
+          path: `/workspaces/${rawSegments[0]}/diagrams/${rawSegments[2]}`,
+          workspaceId,
+          diagramId,
+        };
+      }
+    }
+    return { kind: "not-found", path: normalized };
   }
   return { kind: "not-found", path: normalized };
 }
 
+function decodeIdSegment(rawSegment: string): string | null {
+  const decoded = safeDecodeSegment(rawSegment);
+  if (
+    decoded === null ||
+    decoded.length === 0 ||
+    decoded.includes("/") ||
+    decoded.includes("\\")
+  ) {
+    return null;
+  }
+  return decoded;
+}
+
 function isProtectedRoute(
   route: RouteMatch,
-): route is Extract<RouteMatch, { kind: "workspaces" | "workspace" }> {
-  return route.kind === "workspaces" || route.kind === "workspace";
+): route is Extract<
+  RouteMatch,
+  { kind: "workspaces" | "workspace" | "diagram" }
+> {
+  return (
+    route.kind === "workspaces" ||
+    route.kind === "workspace" ||
+    route.kind === "diagram"
+  );
 }
 
 /**

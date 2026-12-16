@@ -64,11 +64,21 @@ function parseWorkspaceListResponse(value: unknown): WorkspaceListResponse {
   };
 }
 
-function parseWorkspaceResponse(value: unknown): WorkspaceResponse {
+function parseWorkspaceResponse(
+  value: unknown,
+  expectedWorkspaceId?: string,
+): WorkspaceResponse {
   if (!isRecord(value)) {
     throw new Error("Invalid workspace response");
   }
-  return { workspace: parseWorkspaceSummary(value.workspace) };
+  const workspace = parseWorkspaceSummary(value.workspace);
+  if (
+    expectedWorkspaceId !== undefined &&
+    workspace.id !== expectedWorkspaceId
+  ) {
+    throw new Error("Workspace response does not match the request");
+  }
+  return { workspace };
 }
 
 export function listWorkspaces(
@@ -126,7 +136,7 @@ export function getWorkspace(
   return apiRequest<WorkspaceResponse>(
     `/api/workspaces/${encodeURIComponent(workspaceId)}`,
     init,
-    parseWorkspaceResponse,
+    (value: unknown) => parseWorkspaceResponse(value, workspaceId),
     { expectedStatus: 200 },
   );
 }
