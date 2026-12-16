@@ -70,30 +70,7 @@ export function colorForToken(token: string | undefined): string | undefined {
   return COLOR_TOKENS[token];
 }
 
-export function diagramNodeTypeLabel(type: DiagramNodeType): string {
-  switch (type) {
-    case "shape":
-      return "Shape";
-    case "text":
-      return "Text";
-    case "router":
-      return "Router";
-    case "switch":
-      return "Switch";
-    case "firewall":
-      return "Firewall";
-    case "server":
-      return "Server";
-    case "database":
-      return "Database";
-    case "api-service":
-      return "API service";
-    default:
-      return "Element";
-  }
-}
-
-function toFlowNode(node: DiagramNode): ParleyNode {
+export function toFlowNode(node: DiagramNode): ParleyNode {
   const data: ParleyNodeData = {
     label: node.label,
     nodeType: node.type,

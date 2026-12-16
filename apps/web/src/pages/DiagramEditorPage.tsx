@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { AlertTriangle, ArrowLeft, Plus, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Save, Trash2 } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
@@ -14,10 +14,11 @@ import {
   type NodeTypes,
   type ReactFlowInstance,
 } from "@xyflow/react";
-import type {
-  DiagramDetail,
-  DiagramDocument,
-  WorkspaceSummary,
+import {
+  diagramLimits,
+  type DiagramDetail,
+  type DiagramDocument,
+  type WorkspaceSummary,
 } from "@parley/shared";
 import type { ApiError } from "../api/client.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -41,6 +42,12 @@ import {
   isSaveRetryable,
   saveFailureMessage,
 } from "../diagrams/presentation.ts";
+import {
+  appendStencil,
+  stencilLimitReached,
+  stencilPlacement,
+  stencils,
+} from "../diagrams/stencils.ts";
 import { useRouter, matchRoute, type RoutePath } from "../router.tsx";
 import {
   diagramErrorMessage,
@@ -70,26 +77,6 @@ type ConflictState = {
 
 type ConfirmAction = "exit" | "reload" | null;
 
-function findOpenPosition(
-  base: { x: number; y: number },
-  nodes: readonly ParleyNode[],
-): { x: number; y: number } {
-  let candidate = base;
-  let attempts = 0;
-  while (
-    attempts < 20 &&
-    nodes.some(
-      (node) =>
-        Math.abs(node.position.x - candidate.x) < 150 &&
-        Math.abs(node.position.y - candidate.y) < 70,
-    )
-  ) {
-    candidate = { x: candidate.x + 24, y: candidate.y + 24 };
-    attempts += 1;
-  }
-  return candidate;
-}
-
 function saveErrorDetail(error: ApiError): string {
   const base = saveFailureMessage(error);
   const firstFieldError = error.fieldErrors
@@ -99,7 +86,7 @@ function saveErrorDetail(error: ApiError): string {
 }
 
 /**
- * The S3B diagram editor. It loads the authoritative stored document before
+ * The diagram editor. It loads the authoritative stored document before
  * enabling edits, keeps all React Flow-only state local, and saves only the
  * exact v1 document explicitly through the S3A PUT contract.
  */
@@ -131,6 +118,7 @@ export function DiagramEditorPage({
     ParleyNode,
     ParleyEdge
   > | null>(null);
+  const [placementError, setPlacementError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
@@ -497,43 +485,35 @@ export function DiagramEditorPage({
     setEdges((current) => addEdge(edge, current));
   }
 
-  function handleAddNode(): void {
-    if (savingRef.current) {
+  function handleAddStencil(
+    stencil: (typeof stencils)[keyof typeof stencils],
+  ): void {
+    const canvas = canvasRef.current;
+    if (
+      savingRef.current ||
+      !flow?.viewportInitialized ||
+      !canvas ||
+      stencilLimitReached(nodes.length)
+    ) {
       return;
     }
-
-    let base = {
-      x: 80 + (nodes.length % 5) * 24,
-      y: 80 + (nodes.length % 5) * 24,
-    };
-    const canvas = canvasRef.current;
-    if (canvas !== null && flow !== null) {
-      const rect = canvas.getBoundingClientRect();
-      const center = flow.screenToFlowPosition({
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-      });
-      base = { x: center.x - 74, y: center.y - 30 };
-    }
-
-    const newNode: ParleyNode = {
-      id: createNodeId(),
-      type: "parley",
-      position: findOpenPosition(base, nodes),
-      data: {
-        label: "New shape",
-        nodeType: "shape",
-        shape: "rectangle",
+    const rect = canvas.getBoundingClientRect();
+    const position = stencilPlacement(
+      {
+        left: rect.left + canvas.clientLeft,
+        top: rect.top + canvas.clientTop,
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
       },
-      selected: true,
-    };
-    setNodes((current) => [
-      ...current.map((node) => ({ ...node, selected: false })),
-      newNode,
-    ]);
-    setEdges((current) =>
-      current.map((edge) => ({ ...edge, selected: false })),
+      flow.getZoom(),
+      nodes.length,
+      flow.screenToFlowPosition,
     );
+    setPlacementError(position === null);
+    if (position !== null) {
+      const id = createNodeId();
+      setNodes((current) => appendStencil(current, stencil, position, id));
+    }
   }
 
   function handleDeleteSelected(): void {
@@ -698,6 +678,7 @@ export function DiagramEditorPage({
         : "text-warning"
       : "text-success";
   const editingLocked = saving;
+  const atNodeLimit = stencilLimitReached(nodes.length);
   const canSave = isDirty && !saving && conflict === null;
   const confirmDescription =
     confirmAction === "reload" && conflict?.latest
@@ -744,15 +725,6 @@ export function DiagramEditorPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleAddNode}
-            disabled={editingLocked}
-            className="parley-button parley-button--secondary parley-button--auto"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add node</span>
-          </button>
           <button
             type="button"
             onClick={handleDeleteSelected}
@@ -877,6 +849,43 @@ export function DiagramEditorPage({
         </div>
       ) : null}
 
+      <div className="mt-3">
+        <div
+          role="group"
+          aria-label="Add diagram elements"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {Object.values(stencils).map((stencil) => (
+            <button
+              key={stencil.name}
+              type="button"
+              aria-label={`Add ${stencil.name}`}
+              onClick={() => handleAddStencil(stencil)}
+              disabled={
+                editingLocked || !flow?.viewportInitialized || atNodeLimit
+              }
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-control border border-border-subtle bg-surface-panel px-2 text-helper font-medium text-text-primary enabled:hover:border-border-control enabled:hover:bg-surface-muted disabled:opacity-50"
+            >
+              <stencil.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {stencil.name}
+            </button>
+          ))}
+        </div>
+        <div role="status" className="text-helper text-text-secondary">
+          {atNodeLimit ? (
+            <p className="mt-2">
+              This diagram has reached the {diagramLimits.maxNodes}-element
+              limit. Delete an element to add another.
+            </p>
+          ) : placementError ? (
+            <p className="mt-2">
+              Pan back toward the diagram or use Fit view before adding another
+              element.
+            </p>
+          ) : null}
+        </div>
+      </div>
+
       <div
         ref={canvasRef}
         className="relative mt-3 min-h-[480px] flex-1 overflow-hidden rounded-panel border border-border-subtle bg-surface-app"
@@ -913,7 +922,7 @@ export function DiagramEditorPage({
         {nodes.length === 0 ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
             <p className="max-w-[360px] rounded-panel border border-border-subtle bg-surface-panel px-4 py-3 text-center text-body text-text-secondary">
-              This diagram is empty. Use Add node to place the first element.
+              Choose an element from the palette to start this diagram.
             </p>
           </div>
         ) : null}
