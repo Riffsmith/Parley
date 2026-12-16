@@ -185,6 +185,89 @@ export type DiagramResponse = {
   diagram: DiagramDetail;
 };
 
+/**
+ * Browser-safe contextual comment contract (S8A). Comment threads are durable
+ * relational records scoped to one diagram and anchored to one node or edge
+ * of its current graph; they are separate from diagram JSONB, operation
+ * receipts and presence. The API validates every request at runtime; these
+ * types describe the HTTP payloads for the web client.
+ */
+export const commentLimits = {
+  bodyMinLength: 1,
+  bodyMaxLength: 2000,
+  maxThreadsPerDiagram: 200,
+  maxRepliesPerThread: 200,
+  // Mirrors diagramLimits.elementIdMaxLength: anchors reference graph IDs.
+  anchorIdMaxLength: 128,
+} as const;
+
+export type CommentAnchorKind = "node" | "edge";
+
+export type CommentAuthor = {
+  id: string;
+  displayName: string;
+};
+
+/**
+ * The element a thread is anchored to. kind/id are the live graph identity;
+ * label snapshots the element's label when the thread was created so a
+ * deleted anchor's discussion stays identifiable ("last known label").
+ */
+export type CommentAnchor = {
+  kind: CommentAnchorKind;
+  id: string;
+  label: string;
+};
+
+export type ThreadReply = {
+  id: string;
+  threadId: string;
+  author: CommentAuthor;
+  body: string;
+  createdAt: string;
+};
+
+export type CommentThread = {
+  id: string;
+  diagramId: string;
+  anchor: CommentAnchor;
+  /**
+   * False once the anchored element no longer exists in the diagram's current
+   * graph. The thread, its replies and its resolution always remain readable.
+   */
+  anchorAvailable: boolean;
+  author: CommentAuthor;
+  body: string;
+  resolvedAt: string | null;
+  // The resolver's user id (not a CommentAuthor): the interface shows a
+  // resolved badge from resolvedAt and does not need the resolver's name.
+  resolvedBy: string | null;
+  createdAt: string;
+  replies: ThreadReply[];
+};
+
+export type CommentThreadListResponse = {
+  threads: CommentThread[];
+};
+
+export type CreateCommentThreadRequest = {
+  anchorKind: CommentAnchorKind;
+  anchorId: string;
+  body: string;
+};
+
+export type CommentThreadResponse = {
+  thread: CommentThread;
+};
+
+export type CreateThreadReplyRequest = {
+  body: string;
+};
+
+export type ThreadReplyResponse = {
+  reply: ThreadReply;
+};
+
 type DiagramOperationPayloads = {
   "node.create": { node: DiagramNode };
   "node.move": { id: string; position: DiagramNode["position"] };

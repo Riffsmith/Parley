@@ -1,9 +1,5 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type {
-  AuthUser,
-  DiagramListResponse,
-  DiagramResponse,
-} from "@parley/shared";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import type { DiagramListResponse, DiagramResponse } from "@parley/shared";
 import {
   DiagramNotFoundError,
   WorkspaceNotFoundError,
@@ -12,7 +8,7 @@ import type { AppConfig } from "../config.ts";
 import type { Database } from "../db/client.ts";
 import { errorBody } from "../errors.ts";
 import { createRequireAuth } from "../auth/guards.ts";
-import { isUuid } from "../workspaces/validation.ts";
+import { invalidParams, requestUser, uuidParam } from "../http.ts";
 import { DiagramVersionConflictError } from "./errors.ts";
 import {
   createDiagram,
@@ -24,30 +20,6 @@ import {
   validateDiagramNameInput,
   validateSaveDiagramInput,
 } from "./validation.ts";
-
-function requestUser(request: FastifyRequest): AuthUser {
-  const user = request.authUser;
-  if (!user) {
-    throw new Error("Authenticated route reached without an auth user");
-  }
-  return user;
-}
-
-function uuidParam(params: unknown, name: string): string | null {
-  if (typeof params !== "object" || params === null) {
-    return null;
-  }
-  const value = (params as Record<string, unknown>)[name];
-  return typeof value === "string" && isUuid(value) ? value : null;
-}
-
-function invalidParam(reply: FastifyReply, field: string): FastifyReply {
-  return reply.code(400).send(
-    errorBody("VALIDATION_ERROR", "Check the highlighted fields.", {
-      [field]: "Enter a valid identifier.",
-    }),
-  );
-}
 
 function sendDiagramError(
   error: unknown,
@@ -85,7 +57,7 @@ export function registerDiagramRoutes(
       const user = requestUser(request);
       const id = uuidParam(request.params, "id");
       if (!id) {
-        return invalidParam(reply, "id");
+        return invalidParams(reply, { id: "Enter a valid identifier." });
       }
       try {
         const diagrams = await listDiagrams(deps.database, id, user.id);
@@ -108,7 +80,7 @@ export function registerDiagramRoutes(
       const user = requestUser(request);
       const id = uuidParam(request.params, "id");
       if (!id) {
-        return invalidParam(reply, "id");
+        return invalidParams(reply, { id: "Enter a valid identifier." });
       }
       const parsed = validateDiagramNameInput(request.body);
       if (!parsed.ok) {
@@ -259,7 +231,7 @@ export function registerDiagramRoutes(
       const user = requestUser(request);
       const id = uuidParam(request.params, "id");
       if (!id) {
-        return invalidParam(reply, "id");
+        return invalidParams(reply, { id: "Enter a valid identifier." });
       }
       try {
         const diagram = await getDiagramForUser(deps.database, id, user.id);

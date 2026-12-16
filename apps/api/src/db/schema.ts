@@ -169,3 +169,80 @@ export const diagramOperationReceipts = pgTable(
     primaryKey({ columns: [table.diagramId, table.actorId, table.opId] }),
   ],
 );
+
+// Contextual comment threads (S8A). Threads and replies are separate
+// relational records scoped to one diagram — never diagram JSONB, operation
+// receipts or presence. anchor_* columns snapshot the anchored element's
+// stable id and current label at creation so the discussion stays retrievable
+// and identifiable after the element is deleted; nothing ever deletes or
+// re-points a thread when its element disappears.
+export const diagramThreads = pgTable(
+  "diagram_threads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    diagramId: uuid("diagram_id")
+      .notNull()
+      .references(() => diagrams.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    anchorKind: text("anchor_kind").notNull(),
+    anchorId: text("anchor_id").notNull(),
+    anchorLabel: text("anchor_label").notNull(),
+    // The thread's opening message; replies live in diagram_thread_replies.
+    body: text("body").notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: "date" }),
+    resolvedBy: uuid("resolved_by").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "diagram_threads_anchor_kind_check",
+      sql`${table.anchorKind} in ('node', 'edge')`,
+    ),
+    // Anchor ids are exact graph element ids (never trimmed); labels may be
+    // empty because node labels can be empty in the v1 document contract.
+    check(
+      "diagram_threads_anchor_id_check",
+      sql`length(${table.anchorId}) between 1 and 128`,
+    ),
+    check(
+      "diagram_threads_anchor_label_check",
+      sql`length(${table.anchorLabel}) <= 200`,
+    ),
+    // Bodies are trimmed application-side; the check mirrors that rule.
+    check(
+      "diagram_threads_body_check",
+      sql`length(btrim(${table.body})) between 1 and 2000`,
+    ),
+    index("diagram_threads_diagram_id_idx").on(table.diagramId),
+  ],
+);
+
+export const diagramThreadReplies = pgTable(
+  "diagram_thread_replies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => diagramThreads.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "diagram_thread_replies_body_check",
+      sql`length(btrim(${table.body})) between 1 and 2000`,
+    ),
+    index("diagram_thread_replies_thread_id_idx").on(table.threadId),
+  ],
+);

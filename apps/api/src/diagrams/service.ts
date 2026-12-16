@@ -115,9 +115,16 @@ export async function createDiagram(
   return toDiagramDetail(row);
 }
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
-async function withLockedDiagram<Result>(
+/**
+ * The single diagram write boundary. Locks the diagram row and runs mutate
+ * inside one transaction, re-checking workspace/diagram access after the lock
+ * is held. HTTP save, committed socket operations and S8A comment writes all
+ * share this lock, so a thread can never be created against a graph state
+ * that a competing delete just changed.
+ */
+export async function withLockedDiagram<Result>(
   database: Database,
   diagramId: string,
   userId: string,

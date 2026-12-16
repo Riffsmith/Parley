@@ -5,6 +5,7 @@ import type { AppConfig } from "./config.ts";
 import type { Database } from "./db/client.ts";
 import { createOriginGuard } from "./auth/guards.ts";
 import { registerAuthRoutes } from "./auth/routes.ts";
+import { registerCommentRoutes } from "./comments/routes.ts";
 import { registerDiagramRoutes } from "./diagrams/routes.ts";
 import { errorBody } from "./errors.ts";
 import { REALTIME_MAX_FRAME_BYTES } from "./realtime/protocol.ts";
@@ -79,6 +80,7 @@ export function createApp({ config, database }: CreateAppOptions) {
   registerAuthRoutes(app, { config, database });
   registerWorkspaceRoutes(app, { config, database });
   registerDiagramRoutes(app, { config, database });
+  registerCommentRoutes(app, { config, database });
   // The websocket plugin must load before its route is added so the route is
   // registered as an upgrade endpoint rather than a plain HTTP handler.
   app.register(async (instance) => {

@@ -1,6 +1,6 @@
 # api contracts
 
-Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Planned for later: under diagrams `/threads` with nested replies/resolution, `/revisions` and comparison, and `/decisions`. Finalize those route schemas in their owning session.
+Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Implemented in S8A: the diagram comment-thread routes below. Planned for later: `/revisions` with comparison, and `/decisions`. Finalize those route schemas in their owning session.
 
 ## Implemented S1 contracts
 
@@ -60,6 +60,33 @@ The save transaction is the authoritative write path. S5 realtime operations reu
 `GET /ws` upgrades to an authenticated WebSocket when the upgrade `Origin` exactly matches `APP_ORIGIN` and the `parley_session` cookie resolves to a live session. Rejected upgrades return the HTTP error envelope (`403 FORBIDDEN_ORIGIN` or `401 UNAUTHENTICATED`) without opening a socket. The transport is outside `/api/`, so the `/api/` unsafe-method JSON/origin hook does not apply; the upgrade performs its own exact origin and cookie checks.
 
 The wire messages, error codes, frame bound (64 KiB), session rechecks, per-diagram ordering, replay behaviour, HTTP PUT version-gap exposure and resync rules are defined in the [realtime protocol](realtime-protocol.md). Message types are shared in `packages/shared/src/index.ts`.
+
+## Implemented S8A comment-thread contract
+
+Contextual comment threads are durable relational records scoped to one diagram and anchored to one node or edge of its current graph. They never touch the diagram document, its version, operation receipts or realtime delivery: comment writes run inside the same locked diagram write transaction as graph mutations, and the graph is byte-for-byte unchanged afterwards. Shared request/response types and `commentLimits` live in `packages/shared/src/index.ts`; the API mirrors the limits locally with a drift-guard test.
+
+Shared response types (ISO-8601 UTC timestamps):
+
+- `CommentAuthor = {id: string (UUID), displayName: string}` — the account that wrote a thread or reply; email is never included.
+- `CommentAnchor = {kind: "node" | "edge", id: string, label: string}` — the anchored element's kind, stable graph id, and the label snapshotted when the thread was created (edges without a label snapshot as `""`).
+- `ThreadReply = {id, threadId, author: CommentAuthor, body, createdAt}`.
+- `CommentThread = {id, diagramId, anchor: CommentAnchor, anchorAvailable: boolean, author: CommentAuthor, body, resolvedAt: string | null, resolvedBy: string | null, createdAt, replies: ThreadReply[]}`. `anchorAvailable` is computed against the diagram's current committed graph at read time: `false` means the anchored element no longer exists (deleted), while the thread, replies and resolution remain fully readable. `resolvedBy` is the resolver's user id.
+
+Endpoints (all authenticated; the workspace/diagram pair is authorized exactly like the nested diagram routes):
+
+- `GET /api/workspaces/:workspaceId/diagrams/:diagramId/threads` → `200 {threads: CommentThread[]}`. Threads are ordered oldest first (`created_at` ascending, then thread id), each with its replies ordered oldest first. There is no pagination; the documented bounds cap a diagram at 200 threads and a thread at 200 replies.
+- `POST /api/workspaces/:workspaceId/diagrams/:diagramId/threads` — JSON `{anchorKind: "node" | "edge", anchorId: string, body: string}` → `201 {thread: CommentThread}`. `anchorId` must match an existing element of that kind in the current graph (exact, case-sensitive, never trimmed); `body` is trimmed to 1–2000 characters. The anchor check runs under the diagram write lock, so a concurrent delete cannot produce a half-valid create. Errors: `400 VALIDATION_ERROR` with `fieldErrors` (`anchorKind`, `anchorId` for malformed input; `anchorId` with `"Anchor the thread to an element in this diagram."` when the element is absent or of the other kind; `body`; `form` when a bound is exhausted; unsupported keys are rejected per key).
+- `POST /api/workspaces/:workspaceId/diagrams/:diagramId/threads/:threadId/replies` — JSON `{body: string}` → `201 {reply: ThreadReply}`. The thread must belong to the route's diagram. Errors: `400 VALIDATION_ERROR`; `404 NOT_FOUND "Thread not found."` (see below).
+- `POST /api/workspaces/:workspaceId/diagrams/:diagramId/threads/:threadId/resolve` — body ignored (JSON content type still enforced) → `200 {thread: CommentThread}`. Any workspace participant with access to the diagram (owner or member) may resolve any of its threads, including threads created by others and threads whose anchor was deleted. Resolution is terminal and idempotent: re-resolving returns `200` with the original `resolvedAt`/`resolvedBy` unchanged, and there is no reopen route.
+
+Errors, for every route above:
+
+- `401 UNAUTHENTICATED` without a live session; `403 FORBIDDEN_ORIGIN` / `400 INVALID_CONTENT_TYPE` on unsafe methods per the global rules; `400 INVALID_REQUEST` for malformed JSON; `400 VALIDATION_ERROR` with `fieldErrors.workspaceId`/`diagramId`/`threadId` (`"Enter a valid identifier."`) for malformed route UUIDs.
+- `404 NOT_FOUND "Diagram not found."` — identical for an outsider, a nonexistent diagram and a mismatched workspace/diagram pair, matching the S2A/S3A diagram routes.
+- `404 NOT_FOUND "Thread not found."` — identical for an unknown thread id and a thread that belongs to a different diagram (a mismatched diagram/thread pairing never leaks the thread). Access is re-checked against the route's workspace/diagram pair on every thread lookup.
+- There is no edit, delete, reopen, mention or notification route, and no realtime comment delivery; comment reads are HTTP-only.
+
+Removed-anchor behaviour: deleting a node or edge through any graph mutation path (socket operations or HTTP save) never deletes or re-points comment rows. The next threads read reports `anchorAvailable: false` with the creation-time label preserved as the last known label, and the thread stays readable and replyable. Two known limitations: the stored label is the label at thread creation, so a later rename is not reflected for a since-deleted element; and if a future element reuses a deleted element's id, old threads report `anchorAvailable: true` again because anchors are matched by the diagram's stable-ID rules.
 
 ## Cross-cutting rules (S1)
 

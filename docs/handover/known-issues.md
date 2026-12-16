@@ -81,3 +81,12 @@
 ## Day 2 acceptance
 
 Day 2 is accepted. S5, S6 and S7 are accepted, including S5B, S6A, S6B, S7A and S7B. The owner passed checks 1–15. See the [owner evidence and combined Git handoff](latest-session-report.md). B reconnected after a clean reload. The prior failure was associated with the temporary DevTools shim.
+
+## S8A comment backend notes
+
+- S8A is `IMPLEMENTED_AWAITING_USER_VERIFICATION`; parent S8 is IN_PROGRESS with S8-B NOT_STARTED. No browser was operated. An independent non-browser QA subagent reviewed the actual diff and found no blockers; its findings and dispositions are below. S8B depends on none of the open items to build the panel.
+- Anchor identity follows the diagram's stable-ID rules, so threads cannot distinguish a reused id: if a future element is created with a deleted element's id, old threads anchored to it report `anchorAvailable: true` again (the same limitation recorded for S3A/S5A saves and operations). A thread's stored `anchor_label` is the label at thread creation; a rename followed by deletion leaves the older label as the "last known label". Both are documented in the [API contract](../architecture/api-contracts.md); a tombstone table would be required to change this.
+- Deliberate QA finding kept as-is (low): reply and resolve take the diagram-wide write lock via `withLockedDiagram`, so comment writes serialize with graph mutations (and vice versa). Correctness and cap accuracy are trivially preserved and the transactions are milliseconds; reconsider a thread-row lock only if real comment traffic ever contends with editing latency.
+- Deferred cleanup (nit, out of S8A scope): `apps/web/../workspaces/routes.ts` still carries its own private `invalidParam` helper, now duplicated by `apps/api/src/http.ts`. Fold it into the shared helper in a future cleanup session.
+- Threads/replies are listed unpaginated; the documented bounds (200 threads per diagram, 200 replies per thread, 2000-character bodies) cap the worst-case response. Add cursor pagination if real diagrams approach those bounds.
+- "No broadcast" for comment actions is structural: no comment code path touches the realtime hub, and the row-level graph/version/receipt invariance is asserted by tests. There is no socket-level assertion because no comment broadcast exists to intercept.

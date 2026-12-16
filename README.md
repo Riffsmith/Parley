@@ -47,29 +47,33 @@ docker compose exec postgres psql -U parley -d parley -c '\d users'
 docker compose exec postgres psql -U parley -d parley -c '\d sessions'
 ```
 
-The committed migrations create `users`, `sessions`, `workspaces`, `workspace_memberships` and `diagrams` plus Drizzle's migration metadata table; `0001_real_loners.sql` preserves existing S1 rows. Generate future migrations after schema edits with `pnpm db:generate` (committed files live in `apps/api/db/migrations/`). Database integration tests run the committed migrations against `TEST_DATABASE_URL` and only truncate that isolated test database; the harness refuses a missing URL, the development URL, or a database name without a test marker. Vitest runs test files sequentially (`fileParallelism: false`) because database suites share that isolated database.
+The committed migrations create `users`, `sessions`, `workspaces`, `workspace_memberships`, `diagrams`, `diagram_operation_receipts`, `diagram_threads` and `diagram_thread_replies` plus Drizzle's migration metadata table; `0001_real_loners.sql` preserves existing S1 rows. Generate future migrations after schema edits with `pnpm db:generate` (committed files live in `apps/api/db/migrations/`). Database integration tests run the committed migrations against `TEST_DATABASE_URL` and only truncate that isolated test database; the harness refuses a missing URL, the development URL, or a database name without a test marker. Vitest runs test files sequentially (`fileParallelism: false`) because database suites share that isolated database.
 
 ## Authentication
 
 Implemented routes (all JSON; see [API contracts](docs/architecture/api-contracts.md)):
 
-| Route                                                  | Result                                                                                                             |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `POST /api/auth/register`                              | `201 {user}` and starts a session cookie; `400` validation; `409` duplicate email                                  |
-| `POST /api/auth/login`                                 | `200 {user}` and a fresh session cookie; `400` validation; `401` generic invalid credentials                       |
-| `GET /api/auth/session`                                | `200 {user}` for a valid cookie; `401` when missing, invalid or expired                                            |
-| `POST /api/auth/logout`                                | `204`, deletes the session row and clears the cookie; idempotent                                                   |
-| `GET /api/health`                                      | `200 {"status":"ok"}` (public)                                                                                     |
-| `GET /api/workspaces`                                  | `200 {workspaces}` accessible owned/shared workspaces                                                              |
-| `POST /api/workspaces`                                 | `201 {workspace}` with atomic owner membership; `400` validation                                                   |
-| `GET /api/workspaces/:id`                              | `200 {workspace}` for members; `404` inaccessible/nonexistent; `400` invalid id                                    |
-| `GET /api/workspaces/:id/members`                      | `200 {members}` for members; `404` inaccessible/nonexistent                                                        |
-| `POST /api/workspaces/:id/members`                     | `201 {member}` owner adds existing registered email; `403` ordinary member; `404` unknown user; `409` duplicate    |
-| `GET /api/workspaces/:id/diagrams`                     | `200 {diagrams}` for members; `404` inaccessible/nonexistent                                                       |
-| `POST /api/workspaces/:id/diagrams`                    | `201 {diagram}` with valid empty document; `400` validation; `404` inaccessible workspace                          |
-| `GET /api/workspaces/:workspaceId/diagrams/:diagramId` | `200 {diagram}` with matching parent/workspace membership; `404` mismatch/outsider                                 |
-| `PUT /api/workspaces/:workspaceId/diagrams/:diagramId` | `200 {diagram}` after a version-checked save; `409` stale version; `400` invalid document; `404` mismatch/outsider |
-| `GET /api/diagrams/:id`                                | `200 {diagram}` for members of its parent workspace; `404` outsider/nonexistent                                    |
+| Route                                                           | Result                                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/auth/register`                                       | `201 {user}` and starts a session cookie; `400` validation; `409` duplicate email                                  |
+| `POST /api/auth/login`                                          | `200 {user}` and a fresh session cookie; `400` validation; `401` generic invalid credentials                       |
+| `GET /api/auth/session`                                         | `200 {user}` for a valid cookie; `401` when missing, invalid or expired                                            |
+| `POST /api/auth/logout`                                         | `204`, deletes the session row and clears the cookie; idempotent                                                   |
+| `GET /api/health`                                               | `200 {"status":"ok"}` (public)                                                                                     |
+| `GET /api/workspaces`                                           | `200 {workspaces}` accessible owned/shared workspaces                                                              |
+| `POST /api/workspaces`                                          | `201 {workspace}` with atomic owner membership; `400` validation                                                   |
+| `GET /api/workspaces/:id`                                       | `200 {workspace}` for members; `404` inaccessible/nonexistent; `400` invalid id                                    |
+| `GET /api/workspaces/:id/members`                               | `200 {members}` for members; `404` inaccessible/nonexistent                                                        |
+| `POST /api/workspaces/:id/members`                              | `201 {member}` owner adds existing registered email; `403` ordinary member; `404` unknown user; `409` duplicate    |
+| `GET /api/workspaces/:id/diagrams`                              | `200 {diagrams}` for members; `404` inaccessible/nonexistent                                                       |
+| `POST /api/workspaces/:id/diagrams`                             | `201 {diagram}` with valid empty document; `400` validation; `404` inaccessible workspace                          |
+| `GET /api/workspaces/:workspaceId/diagrams/:diagramId`          | `200 {diagram}` with matching parent/workspace membership; `404` mismatch/outsider                                 |
+| `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`          | `200 {diagram}` after a version-checked save; `409` stale version; `400` invalid document; `404` mismatch/outsider |
+| `GET /api/diagrams/:id`                                         | `200 {diagram}` for members of its parent workspace; `404` outsider/nonexistent                                    |
+| `GET /api/workspaces/:workspaceId/diagrams/:diagramId/threads`  | `200 {threads}` with nested replies for members; `404` outsider/mismatched                                         |
+| `POST /api/workspaces/:workspaceId/diagrams/:diagramId/threads` | `201 {thread}` anchored to an existing node/edge; `400` validation/anchor; `404` outsider/mismatched               |
+| `POST .../threads/:threadId/replies`                            | `201 {reply}`; `404` unknown/foreign thread                                                                        |
+| `POST .../threads/:threadId/resolve`                            | `200 {thread}` terminal and idempotent; `404` unknown/foreign thread                                               |
 
 Passwords are stored as salted scrypt hashes. Session tokens are random 32-byte values delivered only in the cookie; PostgreSQL stores their SHA-256 hashes with a seven-day absolute expiry. Unsafe `/api` requests require the exact `APP_ORIGIN` and a JSON content type, and register/login are rate limited to 20 attempts per minute per IP. Registration automatically signs the new user in.
 
