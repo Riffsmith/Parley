@@ -23,6 +23,7 @@ import {
 import {
   diagramLimits,
   type DiagramDocument,
+  type DiagramRevisionDetail,
   type Participant,
   type WorkspaceSummary,
 } from "@parley/shared";
@@ -35,7 +36,10 @@ import {
   PresenceCursors,
   presenceColor,
 } from "../diagrams/DiagramPresence.tsx";
+import { DiagramComments } from "../diagrams/DiagramComments.tsx";
+import { DiagramHistory } from "../diagrams/DiagramHistory.tsx";
 import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
+import { DiagramRevisionPreview } from "../diagrams/DiagramRevisionPreview.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
 import {
   createEdgeId,
@@ -186,6 +190,12 @@ export function DiagramEditorPage({
   > | null>(null);
   const [placementError, setPlacementError] = useState(false);
   const [propertyDraftDirty, setPropertyDraftDirty] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<
+    "properties" | "comments" | "history"
+  >("properties");
+  const [previewRevision, setPreviewRevision] =
+    useState<DiagramRevisionDetail | null>(null);
+  const pendingPropertyFocusRef = useRef(false);
   const [confirmExit, setConfirmExit] = useState(false);
   const [pendingExitPath, setPendingExitPath] = useState<RoutePath | null>(
     null,
@@ -202,6 +212,20 @@ export function DiagramEditorPage({
   useEffect(() => {
     activeUserIdRef.current = auth.user?.id ?? null;
   }, [auth.user?.id]);
+
+  // A saved-revision preview belongs to one diagram/account scope. Opening or
+  // closing it never replaces the live graph or disturbs the live connection.
+  useEffect(() => {
+    setPreviewRevision(null);
+  }, [scope]);
+
+  // The preview is not a live presence surface: hide the live cursor while it
+  // covers the canvas and restore presence updates once it closes.
+  useEffect(() => {
+    if (previewRevision !== null) {
+      controllerRef.current?.updatePresence({ cursor: null });
+    }
+  }, [previewRevision]);
 
   useEffect(() => {
     const userId = auth.user?.id;
@@ -248,6 +272,7 @@ export function DiagramEditorPage({
     setDiagramUpdatedAt("");
     setPlacementError(false);
     setPropertyDraftDirty(false);
+    setPreviewRevision(null);
     setConfirmExit(false);
     setPendingExitPath(null);
 
@@ -672,7 +697,7 @@ export function DiagramEditorPage({
     return intent ? controller.enqueue(intent) : false;
   }
 
-  function focusProperties(): void {
+  function focusPropertyField(): void {
     const label = propertyLabelRef.current;
     if (!editingLocked && label) {
       label.focus();
@@ -682,6 +707,28 @@ export function DiagramEditorPage({
       propertiesHeadingRef.current?.focus();
     }
   }
+
+  /**
+   * F2 opens Properties even when the Comments inspector tab is showing. The
+   * hidden panel becomes visible first, then the caret moves in an effect
+   * once the field is focusable again.
+   */
+  function focusProperties(): void {
+    if (inspectorTab !== "properties") {
+      pendingPropertyFocusRef.current = true;
+      setInspectorTab("properties");
+      return;
+    }
+    focusPropertyField();
+  }
+
+  useEffect(() => {
+    if (inspectorTab === "properties" && pendingPropertyFocusRef.current) {
+      pendingPropertyFocusRef.current = false;
+      focusPropertyField();
+    }
+    // Only a tab change into Properties completes the deferred focus.
+  }, [inspectorTab]);
 
   function handleBackClick(event: MouseEvent<HTMLAnchorElement>): void {
     if (
@@ -725,6 +772,13 @@ export function DiagramEditorPage({
     setPropertyDraftDirty(dirty);
     controllerRef.current?.setPropertyTextDirty(dirty);
   }, []);
+
+  const handlePreviewChange = useCallback(
+    (revision: DiagramRevisionDetail | null) => {
+      setPreviewRevision(revision);
+    },
+    [],
+  );
 
   const backToWorkspaces = (
     <a
@@ -981,8 +1035,8 @@ export function DiagramEditorPage({
         </div>
       </div>
 
-      <div className="mt-3 grid min-w-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_15rem]">
-        <div className="flex min-w-0 flex-col">
+      <div className="mt-3 grid min-w-0 flex-1 gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_15rem] lg:grid-rows-[minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col lg:min-h-0">
           <div
             ref={canvasRef}
             role="group"
@@ -991,6 +1045,7 @@ export function DiagramEditorPage({
             tabIndex={-1}
             onPointerMove={(event) => {
               if (
+                previewRevision !== null ||
                 !flow?.viewportInitialized ||
                 event.pointerType === "touch" ||
                 !(event.target instanceof Element) ||
@@ -1014,7 +1069,7 @@ export function DiagramEditorPage({
               controllerRef.current?.updatePresence({ cursor: null })
             }
             onKeyDown={(event) => {
-              if (event.key === "F2") {
+              if (event.key === "F2" && previewRevision === null) {
                 event.preventDefault();
                 focusProperties();
               }
@@ -1072,6 +1127,15 @@ export function DiagramEditorPage({
                 </p>
               </div>
             ) : null}
+            {previewRevision !== null ? (
+              <div className="absolute inset-0 z-10">
+                <DiagramRevisionPreview
+                  key={previewRevision.id}
+                  revision={previewRevision}
+                  onClose={() => handlePreviewChange(null)}
+                />
+              </div>
+            ) : null}
           </div>
 
           <p
@@ -1082,16 +1146,111 @@ export function DiagramEditorPage({
             and press Delete to remove it or F2 to edit its properties.
           </p>
         </div>
-        <DiagramProperties
-          selection={selection}
-          confirmedDocument={confirmedDocument}
-          locked={editingLocked}
-          headingRef={propertiesHeadingRef}
-          labelRef={propertyLabelRef}
-          onEdit={handlePropertyEdit}
-          onReturn={() => canvasRef.current?.focus()}
-          onDraftChange={handlePropertyDraftChange}
-        />
+        <div className="flex min-w-0 flex-col gap-3 lg:h-full lg:min-h-0">
+          <div
+            role="group"
+            aria-label="Inspector panels"
+            className="inline-flex max-w-full self-start rounded-control border border-border-subtle bg-surface-muted p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={inspectorTab === "properties"}
+              onClick={() => setInspectorTab("properties")}
+              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
+                inspectorTab === "properties"
+                  ? "bg-surface-panel text-text-primary"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              Properties
+            </button>
+            <button
+              type="button"
+              aria-pressed={inspectorTab === "comments"}
+              onClick={() => setInspectorTab("comments")}
+              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
+                inspectorTab === "comments"
+                  ? "bg-surface-panel text-text-primary"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              Comments
+            </button>
+            <button
+              type="button"
+              aria-pressed={inspectorTab === "history"}
+              onClick={() => setInspectorTab("history")}
+              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
+                inspectorTab === "history"
+                  ? "bg-surface-panel text-text-primary"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              History
+            </button>
+          </div>
+          {/* All inspector panels stay mounted so an uncommitted Properties
+              label draft survives peeking at Comments or History, and the
+              History list keeps its selection; inactive panels are removed
+              from display and tab order. */}
+          <div
+            className={
+              inspectorTab === "properties"
+                ? "flex min-h-0 min-w-0 flex-col"
+                : "hidden"
+            }
+          >
+            <DiagramProperties
+              selection={selection}
+              confirmedDocument={confirmedDocument}
+              locked={editingLocked}
+              headingRef={propertiesHeadingRef}
+              labelRef={propertyLabelRef}
+              onEdit={handlePropertyEdit}
+              onReturn={() => canvasRef.current?.focus()}
+              onDraftChange={handlePropertyDraftChange}
+            />
+          </div>
+          {auth.user ? (
+            <>
+              <div
+                className={
+                  inspectorTab === "comments"
+                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                    : "hidden"
+                }
+              >
+                <DiagramComments
+                  workspaceId={workspaceId}
+                  diagramId={diagramId}
+                  userId={auth.user.id}
+                  selection={selection}
+                  confirmedDocument={confirmedDocument}
+                  onSessionExpired={auth.expireSession}
+                />
+              </div>
+              <div
+                className={
+                  inspectorTab === "history"
+                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                    : "hidden"
+                }
+              >
+                <DiagramHistory
+                  workspaceId={workspaceId}
+                  diagramId={diagramId}
+                  userId={auth.user.id}
+                  previewingRevisionId={previewRevision?.id ?? null}
+                  pendingOperationCount={live?.pendingCount ?? 0}
+                  recoveryUnconfirmedCount={live?.recoveryUnconfirmedCount ?? 0}
+                  propertyDraftDirty={propertyDraftDirty}
+                  onPreviewChange={handlePreviewChange}
+                  onSessionExpired={auth.expireSession}
+                />
+              </div>
+            </>
+          ) : null}
+        </div>
       </div>
 
       <ConfirmDialog

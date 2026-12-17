@@ -1,6 +1,6 @@
 # api contracts
 
-Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Implemented in S8A: the diagram comment-thread routes below. Planned for later: `/revisions` with comparison, and `/decisions`. Finalize those route schemas in their owning session.
+Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Implemented in S8A: the diagram comment-thread routes below. Implemented in S9A: the diagram revision routes below. S9B adds no server revision routes: history, read-only preview and deterministic two-revision comparison are client features built only from the S9A list/detail responses (there is no server diff endpoint). Planned for later: `/decisions`. Finalize those route schemas in their owning session.
 
 ## Implemented S1 contracts
 
@@ -87,6 +87,32 @@ Errors, for every route above:
 - There is no edit, delete, reopen, mention or notification route, and no realtime comment delivery; comment reads are HTTP-only.
 
 Removed-anchor behaviour: deleting a node or edge through any graph mutation path (socket operations or HTTP save) never deletes or re-points comment rows. The next threads read reports `anchorAvailable: false` with the creation-time label preserved as the last known label, and the thread stays readable and replyable. Two known limitations: the stored label is the label at thread creation, so a later rename is not reflected for a since-deleted element; and if a future element reuses a deleted element's id, old threads report `anchorAvailable: true` again because anchors are matched by the diagram's stable-ID rules.
+
+## Implemented S9A revision contract
+
+Named revisions are immutable snapshots of one diagram's committed document. Shared request/response types and `revisionLimits` live in `packages/shared/src/index.ts`; the API mirrors the limits locally with a drift-guard test.
+
+Shared response types (ISO-8601 UTC timestamps):
+
+- `RevisionAuthor = {id: string (UUID), displayName: string}` — the account that captured the revision; email is never included.
+- `DiagramRevisionSummary = {id, diagramId, name, sourceVersion: number, author: RevisionAuthor, createdAt}` — list metadata without the JSONB body. `sourceVersion` is the committed `diagrams.version` the snapshot captured and always equals `document.version` on the detail payload.
+- `DiagramRevisionDetail = DiagramRevisionSummary & {document: DiagramDocument}` — the full snapshot. The stored document is byte-for-byte the committed document at `sourceVersion`; later graph edits never mutate a stored revision.
+
+Endpoints (all authenticated; the workspace/diagram pair is authorized exactly like the nested diagram routes):
+
+- `POST /api/workspaces/:workspaceId/diagrams/:diagramId/revisions` — JSON `{name}` (trimmed, 1–120 characters) → `201 {revision: DiagramRevisionDetail}`. The request carries only the name: the captured document and its version are read server-side from the locked diagram row, the author comes from the authenticated session and the timestamp from the database — no graph or authored identity is ever accepted from the client. The capture runs inside the shared diagram write lock (`withLockedDiagram`), so the document and version can never come from different commits and a racing graph write serializes before or after the snapshot (see overlap semantics below). Errors: `400 VALIDATION_ERROR` with `fieldErrors` (`name`, `form` when the bound is exhausted, unsupported keys per key); `404 NOT_FOUND "Diagram not found."`.
+- `GET /api/workspaces/:workspaceId/diagrams/:diagramId/revisions` → `200 {revisions: DiagramRevisionSummary[]}`. Metadata only — the JSONB snapshot is intentionally not selected, so a list response never carries documents. Ordered oldest first (`created_at` ascending, then revision id as the tiebreaker). There is no pagination; the documented bound caps a diagram at 200 revisions.
+- `GET /api/workspaces/:workspaceId/diagrams/:diagramId/revisions/:revisionId` → `200 {revision: DiagramRevisionDetail}` with the full snapshot. The lookup requires the exact route diagram.
+
+Errors, for every route above:
+
+- `401 UNAUTHENTICATED` without a live session; `403 FORBIDDEN_ORIGIN` / `400 INVALID_CONTENT_TYPE` on unsafe methods per the global rules; `400 INVALID_REQUEST` for malformed JSON; `400 VALIDATION_ERROR` with `fieldErrors.workspaceId`/`diagramId`/`revisionId` (`"Enter a valid identifier."`) for malformed route UUIDs.
+- `404 NOT_FOUND "Diagram not found."` — identical for an outsider, a nonexistent diagram and a mismatched workspace/diagram pair, matching every other diagram route. An outsider requesting a real revision id receives this same response (diagram access is checked first), so revision IDs disclose nothing to non-participants.
+- `404 NOT_FOUND "Revision not found."` — returned only to a caller with diagram access: identical for an unknown revision id and a revision that belongs to a different diagram (a mismatched diagram/revision pairing never leaks the snapshot).
+- `400 VALIDATION_ERROR` with `fieldErrors.form` (`"This diagram has reached the maximum of 200 revisions."`) when the per-diagram bound is exhausted. Racing creates serialize on the diagram write lock, so the bound holds under concurrency.
+- There is no rename, edit, delete, restore, branch or comparison route, and no realtime delivery; revision reads are HTTP-only. Creating a revision never changes the live document, its version or `updated_at`, never writes an operation receipt and never broadcasts to a joined diagram room.
+
+Overlap semantics (no expected-version guard): the approved revision contract has no client-supplied expected-version field, so a snapshot request captures whatever committed document/version pair is current when the diagram write lock is acquired. A graph edit that overlaps a snapshot request serializes before it (the snapshot includes the edit) or after it (the snapshot predates the edit); either way the stored document matches its recorded `sourceVersion` exactly, because both are read from the single locked row in one transaction.
 
 ## Cross-cutting rules (S1)
 

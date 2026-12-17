@@ -223,6 +223,44 @@ export const diagramThreads = pgTable(
   ],
 );
 
+// Named diagram revisions (S9A). Each row is an immutable snapshot of the
+// diagram's committed document at one committed version, captured inside the
+// shared diagram write lock so the JSONB body and its version can never come
+// from different commits. Nothing ever updates or deletes a revision row in
+// place; later graph edits cannot mutate a stored snapshot.
+export const diagramRevisions = pgTable(
+  "diagram_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    diagramId: uuid("diagram_id")
+      .notNull()
+      .references(() => diagrams.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    // The committed diagrams.version captured with document; document.version
+    // inside the JSONB equals this column by construction.
+    version: integer("version").notNull(),
+    document: jsonb("document").$type<DiagramDocument>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "diagram_revisions_name_check",
+      sql`length(btrim(${table.name})) between 1 and 120`,
+    ),
+    check("diagram_revisions_version_check", sql`${table.version} >= 1`),
+    check(
+      "diagram_revisions_document_object_check",
+      sql`jsonb_typeof(${table.document}) = 'object'`,
+    ),
+    index("diagram_revisions_diagram_id_idx").on(table.diagramId),
+  ],
+);
+
 export const diagramThreadReplies = pgTable(
   "diagram_thread_replies",
   {

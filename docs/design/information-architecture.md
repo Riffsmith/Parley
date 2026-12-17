@@ -72,11 +72,12 @@ The diagram route `/workspaces/:workspaceId/diagrams/:diagramId` is currently a 
 +-----------+--------------------------------------------+-----------------+
 | Select    |                                            | Properties      |
 | Connect   |                                            | Comments        |
-| Components|        [Router] ------> [Firewall]          | Decisions       |
-| Shapes    |                            |               |-----------------|
-| Text      |                        [API service]       | Selected node   |
-|           |                            |               | Label [       ] |
-|           |                        [Database]          | Type  Database  |
+| Components|        [Router] ------> [Firewall]          | History         |
+| Shapes    |                                            | Decisions       |
+| Text      |                        [API service]       |-----------------|
+|           |                            |               | Selected node   |
+|           |                        [Database]          | Label [       ] |
+|           |                                            | Type  Database  |
 |           |                                            |                 |
 +-----------+--------------------------------------------+-----------------+
 | − 100% +   Fit view                 Revisions               Connected     |
@@ -85,8 +86,8 @@ The diagram route `/workspaces/:workspaceId/diagrams/:diagramId` is currently a 
 
 Top bar 56px, left toolbar 72px with labelled flyouts, right inspector 320px and bottom status bar 32px. Canvas occupies the remaining area without page scrolling. Target desktop viewport is 1280×800 or larger; at 1024px the inspector becomes a dismissible overlay so the canvas retains usable width. Authentication and dashboard should reflow at smaller widths; full mobile editing is outside scope. A narrow-editor notice must explain the desktop preference without blocking navigation back to the dashboard.
 
-The inspector has Properties, Comments and Decisions tabs. Selecting an element updates Properties and the comment anchor. Comments can switch between selected-element threads and all diagram threads, including deleted anchors. Decisions are diagram-level records with an optional revision link, independent of canvas selection. With nothing selected, Properties shows the diagram name and selection instructions.
+The inspector has Properties, Comments and History tabs (Decisions follows in S10). Selecting an element updates Properties and the comment anchor. Comments can switch between selected-element threads and all diagram threads, including deleted anchors. History lists saved revision metadata in server order, captures named revisions and starts read-only previews and Before → After comparisons. Decisions are diagram-level records with an optional revision link, independent of canvas selection. With nothing selected, Properties shows the diagram name and selection instructions.
 
-Revision access opens a panel listing name, creator, time and document version. Opening one shows a read-only canvas with a prominent revision name and Return to current diagram action. Comparing two revisions shows Added, Removed and Modified lists using stable IDs and readable labels. No restore or branch control appears.
+Revision access opens a History panel listing name, creator, time and source document version with loading, empty, error and Retry states. Opening one shows a read-only preview overlay over the still-mounted live canvas with a prominent revision name, saved metadata, pan/zoom only and Close preview/Escape dismissal; opening or closing it never replaces the live graph or discards inspector drafts. Comparing two distinct revisions shows Before → After labels, counts and Added, Removed and Changed lists using stable IDs, readable labels and changed-field before → after values; ordering-only and version-only differences are ignored. No restore, branch, side-by-side, animated overlay or export control appears.
 
 Navigation, properties and persistence follow the [interaction specifications](interaction-specifications.md), [API contracts](../architecture/api-contracts.md) and [revision decision](../decisions/revision-history.md).

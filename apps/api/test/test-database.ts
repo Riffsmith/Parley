@@ -76,6 +76,6 @@ export async function createTestDatabase(): Promise<
 
 export async function clearTestData(handle: DatabaseHandle): Promise<void> {
   await handle.pool.query(
-    "TRUNCATE TABLE diagram_thread_replies, diagram_threads, diagrams, workspace_memberships, workspaces, sessions, users RESTART IDENTITY CASCADE",
+    "TRUNCATE TABLE diagram_thread_replies, diagram_threads, diagram_revisions, diagrams, workspace_memberships, workspaces, sessions, users RESTART IDENTITY CASCADE",
   );
 }

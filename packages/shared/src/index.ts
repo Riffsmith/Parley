@@ -268,6 +268,56 @@ export type ThreadReplyResponse = {
   reply: ThreadReply;
 };
 
+/**
+ * Browser-safe named revision contract (S9A). A revision is an immutable
+ * snapshot of one diagram's committed document at a single committed version,
+ * captured under the shared diagram write lock; later graph edits can never
+ * mutate a stored revision. The API validates every request at runtime; these
+ * types describe the HTTP payloads for the web client.
+ */
+export const revisionLimits = {
+  nameMinLength: 1,
+  nameMaxLength: 120,
+  // Mirrors the comments per-diagram bound: one unpaginated list response.
+  maxRevisionsPerDiagram: 200,
+} as const;
+
+/** The account that captured a revision; email is never included. */
+export type RevisionAuthor = {
+  id: string;
+  displayName: string;
+};
+
+/**
+ * List metadata: everything the history list needs without the JSONB body.
+ * `sourceVersion` is the committed diagram version the snapshot captured and
+ * always equals `document.version` on the detail payload.
+ */
+export type DiagramRevisionSummary = {
+  id: string;
+  diagramId: string;
+  name: string;
+  sourceVersion: number;
+  author: RevisionAuthor;
+  createdAt: string;
+};
+
+export type DiagramRevisionDetail = DiagramRevisionSummary & {
+  document: DiagramDocument;
+};
+
+export type CreateRevisionRequest = {
+  name: string;
+};
+
+export type DiagramRevisionListResponse = {
+  revisions: DiagramRevisionSummary[];
+};
+
+export type DiagramRevisionResponse = {
+  revision: DiagramRevisionDetail;
+};
+
 type DiagramOperationPayloads = {
   "node.create": { node: DiagramNode };
   "node.move": { id: string; position: DiagramNode["position"] };

@@ -11,6 +11,7 @@ import { errorBody } from "./errors.ts";
 import { REALTIME_MAX_FRAME_BYTES } from "./realtime/protocol.ts";
 import { DiagramRoomHub } from "./realtime/rooms.ts";
 import { registerRealtimeRoutes } from "./realtime/routes.ts";
+import { registerRevisionRoutes } from "./revisions/routes.ts";
 import { registerWorkspaceRoutes } from "./workspaces/routes.ts";
 
 declare module "fastify" {
@@ -81,6 +82,7 @@ export function createApp({ config, database }: CreateAppOptions) {
   registerWorkspaceRoutes(app, { config, database });
   registerDiagramRoutes(app, { config, database });
   registerCommentRoutes(app, { config, database });
+  registerRevisionRoutes(app, { config, database });
   // The websocket plugin must load before its route is added so the route is
   // registered as an upgrade endpoint rather than a plain HTTP handler.
   app.register(async (instance) => {
