@@ -8,7 +8,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { diagramLimits } from "@parley/shared";
-import { colorForToken, type ParleyNode } from "./document.ts";
+import { colorForNodeToken, type ParleyNode } from "./document.ts";
 import { isNodeGeometryInBounds } from "./nodeResize.ts";
 import { NodeResizeContext } from "./nodeResizeContext.ts";
 import {
@@ -37,7 +37,7 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
       : stencils[data.nodeType];
   const isText = stencil.type === "text";
   const isShape = stencil.type === "shape";
-  const color = colorForToken(data.colorToken);
+  const color = colorForNodeToken(data.colorToken);
   const hasExplicitSize = data.size !== undefined;
 
   return (

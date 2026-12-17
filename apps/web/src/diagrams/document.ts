@@ -8,6 +8,7 @@ import {
   type DiagramShapeVariant,
 } from "@parley/shared";
 import type { Edge, Node } from "@xyflow/react";
+import { isCanonicalHexColor } from "./borderColor.ts";
 
 /**
  * Browser-side adapter between the persisted v1 diagram document and React
@@ -70,6 +71,21 @@ export function colorForToken(token: string | undefined): string | undefined {
     return undefined;
   }
   return COLOR_TOKENS[token];
+}
+
+/**
+ * Rendering color for a node border: a known preset token or a validated
+ * canonical #RRGGBB custom color. Anything else is ignored, so arbitrary
+ * stored input is never emitted as CSS.
+ */
+export function colorForNodeToken(
+  token: string | undefined,
+): string | undefined {
+  const preset = colorForToken(token);
+  if (preset !== undefined) {
+    return preset;
+  }
+  return token !== undefined && isCanonicalHexColor(token) ? token : undefined;
 }
 
 export function toFlowNode(node: DiagramNode): ParleyNode {
@@ -300,6 +316,10 @@ function isColorTokenWithinLimit(token: string): boolean {
   );
 }
 
+function isNodeColorWithinLimit(color: string): boolean {
+  return isColorTokenWithinLimit(color) || isCanonicalHexColor(color);
+}
+
 function isCoordinateInRange(value: number): boolean {
   return (
     Number.isFinite(value) &&
@@ -389,9 +409,9 @@ export function documentValidationMessage(
     }
     if (
       node.colorToken !== undefined &&
-      !isColorTokenWithinLimit(node.colorToken)
+      !isNodeColorWithinLimit(node.colorToken)
     ) {
-      return "A color token is invalid.";
+      return "A node color is invalid.";
     }
   }
 

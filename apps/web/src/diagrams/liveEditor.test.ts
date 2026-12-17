@@ -305,6 +305,30 @@ describe("editor intent mapping", () => {
     expect(edgePropertyIntent(edge, { field: "color", value: "" })).toBeNull();
   });
 
+  test("maps custom node border colors and keeps edge colors preset-only", () => {
+    const document = baseDocument(2);
+    const core = document.nodes[0]!;
+    const edge = document.edges[0]!;
+    expect(
+      nodePropertyIntent(core, { field: "color", value: "#12A4D9" }),
+    ).toEqual({
+      kind: "node.patch",
+      payload: { id: "node-core", changes: { colorToken: "#12A4D9" } },
+    });
+    expect(
+      nodePropertyIntent(core, { field: "color", value: "accent" }),
+    ).toEqual({
+      kind: "node.patch",
+      payload: { id: "node-core", changes: { colorToken: "accent" } },
+    });
+    expect(
+      edgePropertyIntent(edge, { field: "color", value: "#12A4D9" }),
+    ).toBeNull();
+    expect(
+      nodePropertyIntent(core, { field: "color", value: "#12a4d9" }),
+    ).toBeNull();
+  });
+
   test("maps only changed nodes to move intents at drag end", () => {
     const document = baseDocument(2);
     const intents = moveIntents(
@@ -507,6 +531,109 @@ describe("live editor controller", () => {
     ]);
     expect(snapshot.document?.edges).toEqual([]);
     expect(describeLiveStatus(snapshot).text).toBe("Saved");
+  });
+
+  test("applies live custom border colors and presets without overwriting geometry or labels", async () => {
+    const document = baseDocument(2);
+    document.nodes[0] = {
+      ...document.nodes[0]!,
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+    };
+    const invalid = setup();
+    const invalidTransport = connectReady(
+      invalid.editor,
+      invalid.transports,
+      2,
+      document,
+    );
+    // Invalid or non-canonical colors never enter the operation queue.
+    expect(
+      invalid.editor.enqueue({
+        kind: "node.patch",
+        payload: {
+          id: "node-core",
+          changes: { colorToken: "#12a4d9" },
+        },
+      }),
+    ).toBe(false);
+    expect(invalid.editor.getSnapshot().error?.kind).toBe("invalid");
+    expect(invalidTransport.operations()).toEqual([]);
+    invalid.editor.stop();
+
+    const { editor, transports } = setup();
+    const transport = connectReady(editor, transports, 2, document);
+
+    const custom = nodePropertyIntent(document.nodes[0]!, {
+      field: "color",
+      value: "#12A4D9",
+    });
+    expect(custom).not.toBeNull();
+    expect(editor.enqueue(custom!)).toBe(true);
+    const first = transport.operations()[0]!;
+    expect(first).toEqual({
+      opId: expect.any(String),
+      kind: "node.patch",
+      payload: { id: "node-core", changes: { colorToken: "#12A4D9" } },
+    });
+    expect(editor.getSnapshot().document?.nodes[0]).toMatchObject({
+      colorToken: "#12A4D9",
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+      label: "Core router",
+      shape: "rectangle",
+    });
+    transport.emitMessage({
+      type: "ack",
+      opId: first.opId,
+      receipt: { operation: first as never, version: 3 },
+      replayed: false,
+    });
+    transport.emitMessage({
+      type: "broadcast",
+      opId: first.opId,
+      version: 3,
+      operation: first as never,
+    });
+    await flush();
+    let snapshot = editor.getSnapshot();
+    expect(snapshot.saved).toBe(true);
+    expect(snapshot.confirmed?.document.nodes[0]).toMatchObject({
+      colorToken: "#12A4D9",
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+      label: "Core router",
+      shape: "rectangle",
+    });
+
+    // Switching back to a preset replaces the custom color and keeps geometry.
+    const preset = nodePropertyIntent(snapshot.confirmed!.document.nodes[0]!, {
+      field: "color",
+      value: "accent",
+    });
+    expect(editor.enqueue(preset!)).toBe(true);
+    const second = transport.operations()[1]!;
+    transport.emitMessage({
+      type: "ack",
+      opId: second.opId,
+      receipt: { operation: second as never, version: 4 },
+      replayed: false,
+    });
+    transport.emitMessage({
+      type: "broadcast",
+      opId: second.opId,
+      version: 4,
+      operation: second as never,
+    });
+    await flush();
+    snapshot = editor.getSnapshot();
+    expect(snapshot.confirmed?.document.nodes[0]).toMatchObject({
+      colorToken: "accent",
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+      label: "Core router",
+      shape: "rectangle",
+    });
   });
 
   test("never calls HTTP PUT from the live editor", async () => {

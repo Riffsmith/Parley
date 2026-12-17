@@ -1,7 +1,11 @@
 import type { DiagramEdge, DiagramNode } from "@parley/shared";
 import type { DiagramOperationInput } from "../realtime/index.ts";
 import type { ParleyEdge, ParleyNode } from "./document.ts";
-import type { PropertyEdit } from "./properties.ts";
+import {
+  isNodeBorderColorValue,
+  propertyColors,
+  type PropertyEdit,
+} from "./properties.ts";
 
 /**
  * Pure mapping from editor actions to the seven S5A operation intents. The
@@ -99,7 +103,11 @@ export function nodePropertyIntent(
       payload: { id: node.id, changes: { shape: edit.value } },
     };
   }
-  if (node.type === "text" || (node.colorToken ?? "") === edit.value) {
+  if (
+    node.type === "text" ||
+    (node.colorToken ?? "") === edit.value ||
+    !isNodeBorderColorValue(edit.value)
+  ) {
     return null;
   }
   const changes: { colorToken: string | null } =
@@ -127,7 +135,10 @@ export function edgePropertyIntent(
       },
     };
   }
-  if ((edge.colorToken ?? "") === edit.value) {
+  if (
+    !Object.hasOwn(propertyColors, edit.value) ||
+    (edge.colorToken ?? "") === edit.value
+  ) {
     return null;
   }
   return {

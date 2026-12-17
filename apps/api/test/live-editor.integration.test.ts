@@ -646,4 +646,96 @@ describe("live editor controller against the real S5B server", () => {
     expect(fresh.version).toBe(4);
     expect(fresh.document).toEqual(converged.ownerSnapshot.confirmed?.document);
   });
+
+  test("a live custom border color update preserves saved geometry and switches back to a preset", async () => {
+    const { owner, workspace, start } = await fixture();
+    const editor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(editor);
+    editor.start();
+    await waitForReady(editor, 2);
+
+    const core = start.document.nodes.find((node) => node.id === "node-core")!;
+    expect(
+      editor.enqueue(
+        nodeResizeIntent(core, {
+          position: { x: 100, y: -20 },
+          size: { width: 240, height: 96 },
+        })!,
+      ),
+    ).toBe(true);
+    const resized = await waitFor(() => {
+      const snapshot = editor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 3
+        ? snapshot
+        : null;
+    });
+    const resizedCore = resized.confirmed!.document.nodes.find(
+      (node) => node.id === "node-core",
+    )!;
+    expect(resizedCore.size).toEqual({ width: 240, height: 96 });
+
+    expect(
+      editor.enqueue(
+        nodePropertyIntent(resizedCore, {
+          field: "color",
+          value: "#12A4D9",
+        })!,
+      ),
+    ).toBe(true);
+    const recolored = await waitFor(() => {
+      const snapshot = editor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 4
+        ? snapshot
+        : null;
+    });
+    expect(
+      recolored.confirmed?.document.nodes.find(
+        (node) => node.id === "node-core",
+      ),
+    ).toMatchObject({
+      colorToken: "#12A4D9",
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+      label: "Core router",
+      shape: "rectangle",
+    });
+    const freshCustom = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(freshCustom.version).toBe(4);
+    expect(freshCustom.document).toEqual(recolored.confirmed?.document);
+
+    const coloredCore = recolored.confirmed!.document.nodes.find(
+      (node) => node.id === "node-core",
+    )!;
+    expect(
+      editor.enqueue(
+        nodePropertyIntent(coloredCore, {
+          field: "color",
+          value: "accent",
+        })!,
+      ),
+    ).toBe(true);
+    const preset = await waitFor(() => {
+      const snapshot = editor.getSnapshot();
+      return snapshot.saved && snapshot.confirmedVersion === 5
+        ? snapshot
+        : null;
+    });
+    expect(
+      preset.confirmed?.document.nodes.find((node) => node.id === "node-core"),
+    ).toMatchObject({
+      colorToken: "accent",
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+      label: "Core router",
+      shape: "rectangle",
+    });
+    const freshPreset = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(freshPreset.version).toBe(5);
+    expect(freshPreset.document).toEqual(preset.confirmed?.document);
+  });
 });

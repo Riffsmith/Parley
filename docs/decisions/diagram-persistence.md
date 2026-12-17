@@ -21,6 +21,8 @@ Date: 2026-12-15
 
 **Implementation notes (post-MVP resize).** Node corner resizing adds only the optional canonical `size: {width, height}` field inside the existing JSONB v1 document and extends `node.patch` with optional `size`/`position` geometry fields. Legacy documents without `size` remain valid and render at the shared default 160×56 box. No database migration or second write path is needed; the live socket operation and existing HTTP save validation stay authoritative.
 
+**Implementation notes (post-MVP custom node borders).** Custom node borders extend the existing optional node `colorToken` value domain with canonical uppercase `#RRGGBB` in addition to unchanged preset tokens; edges stay preset-only. The value remains inside the validated JSONB v1 document and travels through the existing HTTP save and live `node.patch` paths, so there is no second writer, schema change or database migration. Switching to a preset or Default overwrites or clears the same field, existing snapshots stay valid, and the renderer accepts only validated canonical HEX or known tokens. See the [technical contract](../architecture/diagram-document.md).
+
 **Reconsider when.** Document sizes or write contention exceed prototype needs.
 
 **Related.** [Technical contract](../architecture/diagram-document.md).

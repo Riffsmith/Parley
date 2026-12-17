@@ -12,6 +12,7 @@ import {
   type RealtimeErrorCode,
   type RealtimeServerMessage,
 } from "@parley/shared";
+import { isCanonicalHexColor } from "../diagrams/borderColor.ts";
 import { documentValidationMessage } from "../diagrams/document.ts";
 
 /**
@@ -103,6 +104,13 @@ function isColorToken(value: unknown): value is string {
   );
 }
 
+function isNodeColorToken(value: unknown): value is string {
+  return (
+    isColorToken(value) ||
+    (typeof value === "string" && isCanonicalHexColor(value))
+  );
+}
+
 function isCoordinate(value: unknown): value is number {
   return (
     typeof value === "number" &&
@@ -177,7 +185,7 @@ function parseNode(value: unknown): DiagramNode | null {
     node.shape = value.shape as DiagramShapeVariant;
   }
   if (value.colorToken !== undefined) {
-    if (!isColorToken(value.colorToken)) {
+    if (!isNodeColorToken(value.colorToken)) {
       return null;
     }
     node.colorToken = value.colorToken;
@@ -301,7 +309,7 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
     changes.shape = value.shape as DiagramShapeVariant;
   }
   if (Object.hasOwn(value, "colorToken")) {
-    if (value.colorToken !== null && !isColorToken(value.colorToken)) {
+    if (value.colorToken !== null && !isNodeColorToken(value.colorToken)) {
       return null;
     }
     changes.colorToken = value.colorToken as string | null;

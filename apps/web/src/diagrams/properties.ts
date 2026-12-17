@@ -1,4 +1,5 @@
 import { diagramLimits, type DiagramShapeVariant } from "@parley/shared";
+import { isCanonicalHexColor } from "./borderColor.ts";
 import {
   setFlowEdgeColor,
   setFlowEdgeLabel,
@@ -42,6 +43,11 @@ export type PropertyEdit =
   | { field: "label" | "color"; value: string }
   | { field: "shape"; value: DiagramShapeVariant };
 
+/** Node borders accept the existing presets plus canonical custom #RRGGBB. */
+export function isNodeBorderColorValue(value: string): boolean {
+  return Object.hasOwn(propertyColors, value) || isCanonicalHexColor(value);
+}
+
 export function editDiagramProperty(
   draft: FlowDiagram,
   target: PropertyTarget,
@@ -52,11 +58,19 @@ export function editDiagramProperty(
     return draft;
   }
   if (
-    (edit.field === "label" &&
-      edit.value.length > diagramLimits.labelMaxLength) ||
-    (edit.field === "color" && !Object.hasOwn(propertyColors, edit.value))
+    edit.field === "label" &&
+    edit.value.length > diagramLimits.labelMaxLength
   ) {
     return draft;
+  }
+  if (edit.field === "color") {
+    const validColor =
+      selection.kind === "node"
+        ? isNodeBorderColorValue(edit.value)
+        : Object.hasOwn(propertyColors, edit.value);
+    if (!validColor) {
+      return draft;
+    }
   }
 
   if (selection.kind === "node") {

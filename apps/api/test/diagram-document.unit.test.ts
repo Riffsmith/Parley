@@ -650,6 +650,125 @@ describe("geometry operation validation", () => {
   });
 });
 
+describe("custom node color validation", () => {
+  test("accepts canonical node colors in saves and node patches and keeps presets", () => {
+    const document = validDocument();
+    document.nodes[0] = { ...document.nodes[0]!, colorToken: "#12A4D9" };
+    const saved = validateSaveDiagramInput(bodyWith(document));
+    expect(saved.ok).toBe(true);
+    if (saved.ok) {
+      expect(saved.value.nodes[0]?.colorToken).toBe("#12A4D9");
+    }
+    expect(
+      parseDiagramOperation({
+        opId: "custom-color",
+        kind: "node.patch",
+        payload: {
+          id: "node-1",
+          changes: { colorToken: "#12A4D9" },
+        },
+      }),
+    ).toEqual({
+      opId: "custom-color",
+      kind: "node.patch",
+      payload: { id: "node-1", changes: { colorToken: "#12A4D9" } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "clear-color",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { colorToken: null } },
+      }),
+    ).toEqual({
+      opId: "clear-color",
+      kind: "node.patch",
+      payload: { id: "node-1", changes: { colorToken: null } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "preset-color",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { colorToken: "accent" } },
+      }),
+    ).toEqual({
+      opId: "preset-color",
+      kind: "node.patch",
+      payload: { id: "node-1", changes: { colorToken: "accent" } },
+    });
+  });
+
+  test("rejects non-canonical node colors and custom edge colors", () => {
+    const base = validDocument().nodes[0]!;
+    for (const colorToken of ["#12a4d9", "#12A4D", "#12A4D9FF", "Red", "123"]) {
+      expectFieldUnder(
+        "document.nodes[0].colorToken",
+        bodyWith({
+          ...validDocument(),
+          nodes: [{ ...base, colorToken }],
+          edges: [],
+        }),
+      );
+      expect(() =>
+        parseDiagramOperation({
+          opId: "bad-color",
+          kind: "node.patch",
+          payload: { id: "node-1", changes: { colorToken } },
+        }),
+      ).toThrow();
+    }
+    expectFieldUnder(
+      "document.edges[0].colorToken",
+      bodyWith({
+        ...validDocument(),
+        edges: [
+          {
+            id: "edge-1",
+            source: "node-1",
+            target: "node-2",
+            colorToken: "#12A4D9",
+          },
+        ],
+      }),
+    );
+    expect(() =>
+      parseDiagramOperation({
+        opId: "edge-custom",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { colorToken: "#12A4D9" } },
+      }),
+    ).toThrow();
+    expect(
+      parseDiagramOperation({
+        opId: "node-create-ok",
+        kind: "node.create",
+        payload: {
+          node: {
+            id: "node-new",
+            type: "router",
+            position: { x: 0, y: 0 },
+            label: "",
+            colorToken: "#12A4D9",
+          },
+        },
+      }),
+    ).toMatchObject({ kind: "node.create" });
+    expect(() =>
+      parseDiagramOperation({
+        opId: "edge-create-custom",
+        kind: "edge.create",
+        payload: {
+          edge: {
+            id: "edge-new",
+            source: "node-1",
+            target: "node-2",
+            colorToken: "#12A4D9",
+          },
+        },
+      }),
+    ).toThrow();
+  });
+});
+
 describe("mirrored diagram save limits", () => {
   test("API validation constants match the shared diagramLimits contract", () => {
     // The API keeps local copies of the save-document bounds because Node runs

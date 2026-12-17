@@ -46,6 +46,8 @@ const NODE_TYPES: readonly string[] = [
 const SHAPE_VARIANTS: readonly string[] = ["rectangle", "ellipse"];
 // Bounded presentation token: lowercase word with optional dashes.
 const COLOR_TOKEN_PATTERN = /^[a-z][a-z0-9-]*$/;
+// Custom node border colors are stored only in canonical uppercase #RRGGBB.
+const NODE_COLOR_HEX_PATTERN = /^#[0-9A-F]{6}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -124,6 +126,21 @@ function validateColorToken(
     return false;
   }
   return true;
+}
+
+function validateNodeColor(
+  value: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): boolean {
+  if (typeof value === "string" && NODE_COLOR_HEX_PATTERN.test(value)) {
+    return true;
+  }
+  if (typeof value === "string" && value.startsWith("#")) {
+    fieldErrors[path] = "Custom node colors must use canonical #RRGGBB.";
+    return false;
+  }
+  return validateColorToken(value, path, fieldErrors);
 }
 
 function validatePosition(
@@ -247,7 +264,7 @@ function validateNodeEntry(
   }
   if (entry.colorToken !== undefined) {
     if (
-      !validateColorToken(entry.colorToken, `${path}.colorToken`, fieldErrors)
+      !validateNodeColor(entry.colorToken, `${path}.colorToken`, fieldErrors)
     ) {
       ok = false;
     }
@@ -634,7 +651,9 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
         if (Object.hasOwn(changes, "colorToken")) {
           if (
             colorToken !== null &&
-            !validateColorToken(colorToken, "colorToken", errors)
+            !(kind === "node.patch"
+              ? validateNodeColor(colorToken, "colorToken", errors)
+              : validateColorToken(colorToken, "colorToken", errors))
           ) {
             throw new InvalidDiagramMutationError();
           }

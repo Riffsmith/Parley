@@ -144,6 +144,7 @@ export type DiagramNode = {
   position: { x: number; y: number };
   label: string;
   shape?: DiagramShapeVariant;
+  /** Preset color token or canonical uppercase #RRGGBB custom border color. */
   colorToken?: string;
   size?: DiagramNodeSize;
 };
@@ -153,6 +154,7 @@ export type DiagramEdge = {
   source: string;
   target: string;
   label?: string;
+  /** Preset color token only; connections do not accept custom colors. */
   colorToken?: string;
 };
 

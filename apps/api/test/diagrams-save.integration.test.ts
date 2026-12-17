@@ -935,4 +935,101 @@ describe("committed diagram operations", () => {
     expect(unchanged.version).toBe(current.version);
     expect(unchanged.document).toEqual(current.document);
   });
+
+  test("saves and reloads a custom node border and updates it live without losing geometry", async () => {
+    const { workspace, owner, start } = await fixture();
+    const customNode: DiagramNode = {
+      id: "node-custom",
+      type: "router",
+      position: { x: 80, y: 40 },
+      label: "Core router",
+      colorToken: "#12A4D9",
+      size: { width: 240, height: 96 },
+    };
+    const submitted: DiagramDocument = {
+      schemaVersion: 1,
+      version: start.version,
+      nodes: [customNode],
+      edges: [],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      submitted,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = savedResponse.json<{ diagram: DiagramDetail }>().diagram;
+    expect(saved.document).toEqual({
+      ...submitted,
+      version: start.version + 1,
+    });
+
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json<{ diagram: DiagramDetail }>().diagram.document).toEqual(
+      saved.document,
+    );
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          actorId: owner.user.id,
+          workspaceId: workspace.id,
+          diagramId: start.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "custom-color",
+      kind: "node.patch",
+      payload: { id: customNode.id, changes: { colorToken: "#E0A030" } },
+    });
+    const recolored = await readDiagramRow(start.id);
+    expect(recolored.document.nodes[0]).toEqual({
+      ...customNode,
+      colorToken: "#E0A030",
+    });
+
+    await apply({
+      opId: "preset-color",
+      kind: "node.patch",
+      payload: { id: customNode.id, changes: { colorToken: "accent" } },
+    });
+    const preset = await readDiagramRow(start.id);
+    expect(preset.document.nodes[0]).toEqual({
+      ...customNode,
+      colorToken: "accent",
+    });
+
+    await apply({
+      opId: "clear-color",
+      kind: "node.patch",
+      payload: { id: customNode.id, changes: { colorToken: null } },
+    });
+    const cleared = await readDiagramRow(start.id);
+    expect(cleared.document.nodes[0]).toEqual({
+      id: customNode.id,
+      type: customNode.type,
+      position: customNode.position,
+      label: customNode.label,
+      size: customNode.size,
+    });
+
+    await expect(
+      apply({
+        opId: "bad-custom-color",
+        kind: "node.patch",
+        payload: { id: customNode.id, changes: { colorToken: "#12a4d9" } },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    const unchanged = await readDiagramRow(start.id);
+    expect(unchanged.version).toBe(cleared.version);
+    expect(unchanged.document).toEqual(cleared.document);
+  });
 });
