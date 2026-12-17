@@ -271,14 +271,16 @@ export function DiagramComments({
   if (threads === null) {
     body =
       state.loadError !== null ? (
-        <FormAlert
-          message={commentsListErrorMessage(state.loadError)}
-          {...(isRetryableError(state.loadError)
-            ? {
-                retryAction: () => setReloadGeneration((value) => value + 1),
-              }
-            : {})}
-        />
+        <div className="mt-2">
+          <FormAlert
+            message={commentsListErrorMessage(state.loadError)}
+            {...(isRetryableError(state.loadError)
+              ? {
+                  retryAction: () => setReloadGeneration((value) => value + 1),
+                }
+              : {})}
+          />
+        </div>
       ) : (
         <p
           role="status"

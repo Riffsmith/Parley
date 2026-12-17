@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { CommentThread, DiagramDocument } from "@parley/shared";
 import {
@@ -744,5 +746,20 @@ describe("comments reducer removed anchors and clearing", () => {
     expect(state).toEqual(initialCommentsState);
     expect(state.threads).toBeNull();
     expect(state.threadDrafts).toEqual({});
+  });
+});
+
+describe("Comments panel layout", () => {
+  it("gives the initial load error the same top spacing as the loading state", () => {
+    const panel = readFileSync(
+      fileURLToPath(new URL("DiagramComments.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(panel).toContain("Loading comments…");
+    // Without this wrapper the initial error alert sits flush under the
+    // panel heading while the loading text has top spacing (S11 polish).
+    expect(panel).toMatch(
+      /state\.loadError !== null \? \(\s*<div className="mt-2">\s*<FormAlert/,
+    );
   });
 });

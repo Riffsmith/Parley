@@ -790,6 +790,25 @@ describe("decision actions never touch the live graph write path", () => {
     expect(panel).toContain("onPreviewChangeRef.current(");
   });
 
+  it("keeps Open snapshot legible beside a long revision reference in the narrow row", () => {
+    const panel = readFileSync(
+      fileURLToPath(new URL("DiagramDecisions.tsx", import.meta.url)),
+      "utf8",
+    );
+    // The action row wraps instead of squeezing the action, the action label
+    // never splits across two lines, and the revision reference can wrap
+    // (including long unbroken names) without widening the inspector.
+    expect(panel).toContain(
+      'className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"',
+    );
+    expect(panel).toContain(
+      'className="parley-link inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-helper"',
+    );
+    expect(panel).toContain(
+      'className="min-w-0 break-words text-helper text-text-secondary"',
+    );
+  });
+
   it("editor exposes Decisions beside the other inspector tabs", () => {
     const pageSource = readFileSync(
       fileURLToPath(new URL("../pages/DiagramEditorPage.tsx", import.meta.url)),

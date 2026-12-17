@@ -8,7 +8,20 @@ S0 established the scaffold. S1 added the PostgreSQL/Drizzle foundation, user an
 
 ## Local setup
 
-Use Node 24 or newer and pnpm 12.20.0 or newer within major version 12. Run `pnpm install`. Preserve any existing `.env` values; if the file does not exist yet, copy `.env.example` to `.env` and adjust local values. Start `pnpm dev:web` and `pnpm dev:api` in separate foreground terminals. On the owner host, combined `pnpm dev` suspended Vite. Open http://127.0.0.1:5173 as the project owner. The API listens at http://127.0.0.1:3001 by default. The Vite proxy forwards `/api` and `/ws` to the API using the browser's original `Origin` header.
+Fresh-checkout path (the full school-demo runbook, sample recipes, spoken script and fallback are in the [demo runbook](docs/implementation/demonstration-plan.md)):
+
+1. Install Node 24 or newer (verified with Node 26.13.1), pnpm 12.20.0 or newer within major version 12 (verified with pnpm 12.29.0), and Docker with Compose (verified with Docker 29.10.2 and Compose 5.8.1). Ports 127.0.0.1:5432, 3001 and 5173 must be free.
+2. Run `pnpm install` from the repository root.
+3. Preserve any existing `.env` values; if the file does not exist yet, copy `.env.example` to `.env` and adjust local values. The example values are local-only placeholders, not real credentials; no cloud account is needed.
+4. Start PostgreSQL with `pnpm db:up` and wait for the `postgres` container to report healthy (`docker compose ps`).
+5. On a fresh database, create the separate disposable test database once (see [Database and migrations](#database-and-migrations)) and keep `TEST_DATABASE_URL` in `.env`.
+6. Apply committed migrations explicitly with `pnpm db:migrate`. Startup never migrates or resets data.
+7. Start `pnpm dev:api` and `pnpm dev:web` in separate foreground terminals. On the owner host, combined `pnpm dev` suspended Vite.
+8. Open http://127.0.0.1:5173 as the project owner. The API listens at http://127.0.0.1:3001 by default. The Vite proxy forwards `/api` and `/ws` to the API using the browser's original `Origin` header.
+
+Ready signs: the API terminal prints `Parley API listening at http://127.0.0.1:3001`; the Vite terminal prints `Local: http://127.0.0.1:5173/`; `curl -fsS http://127.0.0.1:3001/api/health` and `curl -fsS http://127.0.0.1:5173/api/health` both return `{"status":"ok"}`; and the login page loads at http://127.0.0.1:5173.
+
+Database roles: the demo/development database is `parley` in `DATABASE_URL`, stored in the persistent `parley-db` Compose volume and never truncated by tests. The disposable test database is `parley_test` in `TEST_DATABASE_URL`; only the test harness migrates it and clears its tables between integration tests. Never point tests at the demo database, and do not clear the Compose volume.
 
 Environment settings:
 

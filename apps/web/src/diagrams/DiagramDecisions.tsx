@@ -463,22 +463,22 @@ export function DiagramDecisions({
                 </p>
                 {linkedRevision !== null ? (
                   <>
-                    <div className="mt-1 flex items-center gap-2">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                       <button
                         type="button"
                         onClick={() => openLinkedSnapshot(linkedRevision.id)}
                         disabled={loadingPreview}
                         aria-label={`Open revision ${linkedRevision.name}`}
-                        className="parley-link inline-flex items-center gap-1 text-helper"
+                        className="parley-link inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-helper"
                       >
                         {loadingPreview ? <Spinner /> : null}
                         <span>Open snapshot</span>
                       </button>
-                      <span className="text-helper text-text-secondary">
+                      <span className="min-w-0 break-words text-helper text-text-secondary">
                         {decisionRevisionReferenceLabel(linkedRevision)}
                       </span>
                       {previewing ? (
-                        <span className="rounded-control bg-surface-panel px-1 text-helper font-medium text-accent">
+                        <span className="shrink-0 rounded-control bg-surface-panel px-1 text-helper font-medium text-accent">
                           Open
                         </span>
                       ) : null}

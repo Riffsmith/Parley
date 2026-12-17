@@ -409,3 +409,187 @@ git push origin main
 ```
 
 If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes.
+
+## S11 review-flow rehearsal preparation
+
+Status: `IMPLEMENTED_AWAITING_USER_VERIFICATION`. S11 was authorised to fix confirmed issues that would interrupt the school demo and to provide one short rehearsal checklist. S12 delivery setup and sample-diagram creation were not started, no demo data was written, and Day 4 is not complete. No browser was operated, automated or screenshotted; the owner is the only browser operator.
+
+### Review boundaries and findings
+
+Runtime subagent delegation was unavailable in this harness: the spawn tool rejected the project role names and exposed no code-review agent (only web research). The orchestrator kept the three intended read-only review boundaries and performed them directly; this is recorded as a review limit, not independent QA. A separate non-browser QA pass could not be delegated.
+
+1. **Editor layout and focus.** `DiagramEditorPage.tsx` keeps the desktop grid height-constrained (`lg:grid-rows-[minmax(0,1fr)]`, `lg:min-h-0`, inspector column `lg:h-full`), so History/Comments/Decisions scroll inside the bounded 15rem column and Properties stays compact. All four panels remain mounted with inactive ones `hidden`, so drafts survive switching; F2 returns to Properties; `keepDeletionInInspector` keeps Backspace/Delete in fields. `DiagramRevisionPreview.tsx` disables drag/connect/select/focus/delete, focuses its heading, closes on capture-phase Escape from any focused element, and the opener panel returns focus to its heading (History and Decisions both guard on their own preview state). No demo blocker confirmed. The recorded cosmetic issue was confirmed: the Decisions linked row used a non-wrapping `flex items-center gap-2` row, so a long revision reference squeezed `Open snapshot` onto two lines. Fixed.
+2. **Review-flow regressions.** The accepted flow paths are intact: Comments has explicit Refresh and server-response updates only; History capture, read-only preview and pure Before → After comparison by stable element ID; `resolveCommentThread` returns the full thread with replies; Decisions linked snapshots reuse the single page preview and explicit Refresh re-reads both lists; reload re-reads threads, revisions and decisions. No demo blocker confirmed. Rehearsal notes (not defects): on a fresh profile Comments opens on "This element" with no selection, so select the element or choose "All threads" before refreshing; the Decisions revision selector reads once per scope while visible, so press its Refresh if a revision saved later is missing. Low accessibility note not fixed: switching inspector tabs away from the opener panel while the preview is open makes Escape close to a hidden heading, so focus falls back to the document; a future small slice can route focus to the visible panel.
+3. **Verification gaps.** No DOM testing library exists, so component layout and spacing are covered by static assertions plus the owner browser pass, matching the project limitation. The pre-existing Vite >500 kB chunk warning has no measured demo impact and was not chased. No backend, shared-contract, migration, dependency, protocol or graph-write change was needed.
+
+### Fixes
+
+- **`apps/web/src/diagrams/DiagramDecisions.tsx`** — linked-decision row changed to `flex flex-wrap items-center gap-x-2 gap-y-1`; the `Open snapshot` button gained `shrink-0 whitespace-nowrap`; the revision reference span gained `min-w-0 break-words`; the `Open` badge gained `shrink-0`. The action stays on one line, the reference wraps without clipping, and the inspector keeps its narrow width.
+- **`apps/web/src/diagrams/DiagramComments.tsx`** — the initial load error is wrapped in `mt-2` so it matches the loading line's top spacing instead of sitting flush under the panel heading.
+- **Tests:** one focused static regression assertion added in each of `apps/web/src/diagrams/decisions.test.ts` (linked-row wrap class names) and `apps/web/src/diagrams/comments.test.ts` (spaced initial-error wrapper). Focused run: 2 files / 64 tests (39 comments + 25 decisions).
+
+### Skills applied
+
+`frontend-design` shaped both fixes: keep the primary action label intact and legible, let secondary text yield space inside a narrow column, and remove uneven spacing so the error state matches the loading state. `react-flow-skill` and `references/accessibility.md` were re-read for the preview boundary (read-only elements not selectable/focusable, hidden panels out of tab order, focus return); no canvas, preview or keyboard change was required. No Karpathy skill is installed (only `frontend-design` and `react-flow-skill`); noted and skipped.
+
+### Verification results (this harness)
+
+- `pnpm typecheck` — passed.
+- `pnpm lint` — passed.
+- `pnpm format:check` — first run flagged `docs/implementation/task-breakdown.md` table alignment; fixed with Prettier, then passed after the final edits.
+- `pnpm test` — passed **39 files / 539 tests**, including the real-PostgreSQL and WebSocket integration suites on the isolated `TEST_DATABASE_URL` database `parley_test` (up from 537 tests; the 2 new static assertions).
+- `pnpm build` — passed (the pre-existing React Flow >500 kB chunk notice remains).
+- `git diff --check` — passed.
+- Could not check: rendered wrapping/spacing in a browser (owner-only policy), and the owner's two-profile rehearsal below has not been run by any agent.
+
+### Ordered two-profile browser rehearsal
+
+Prerequisites: PostgreSQL healthy, development database already migrated; run `pnpm dev:api` and `pnpm dev:web` as separate commands; two browser profiles signed in as the workspace owner and a member; one disposable shared workspace and diagram. Use existing stencils only.
+
+1. **Owner profile — build Before and open a discussion.** Open the disposable diagram. Place a Server node and set its label to `Load balancer`; place two more Servers labeled `Old checkout` and `Healthy checkout`. Connect `Load balancer` → `Old checkout`. Wait until the live status confirms the edits (Saved, no pending/unconfirmed banner). In History, save a revision named `Before`; expect `Saved "Before" at version N.` in the list. In Comments, select the `Load balancer` node (not the edge), stay on `This element` or choose `All threads`, type a short question and press `Start discussion`. Expect the thread on the load balancer.
+2. **Member profile — reply and change the route.** Open the same diagram in the member profile and wait for the live diagram to connect. Select `Load balancer`, open Comments, press `Refresh comments`, open the thread and press `Reply`. Select the old route edge (`Load balancer` → `Old checkout`) and press Delete; wait for it to disappear. Drag from the `Load balancer` handle to `Healthy checkout` to add the new route; wait for the live status to confirm Saved. In the owner profile, expect the removed edge and new edge to appear live without reload, then a confirmed Saved status.
+3. **Owner profile — save After, compare, resolve, decide.** In History, wait for confirmed edits, save a revision named `After`, then choose Before = `Before`, After = `After` and press `Compare`. Expect `Before → After` with Added 1 / Removed 1 / Changed 0: one removed connection (the old route) and one added connection (the new route). In Comments, press `Refresh comments` if needed, open the thread and press `Mark resolved`; expect the Resolved badge with the member's reply still visible. In Decisions, press Refresh once if the selector is already open from earlier so `After` appears in `Linked revision`; record a title and explanation linked to `After`. In the member profile, open Decisions, press Refresh decisions, confirm the note appears, press `Open snapshot`, expect the read-only `Revision preview: After` overlay, then close it with Escape once (focus returns to the Decisions heading; live graph and Version line unchanged). Reload the page and verify the graph (new route only), the resolved thread, both revisions and the decision persist.
+4. **Targeted layout check (changed row).** In Decisions, record or view a decision linked to a revision with a long name (for example a 120-character `After ...` name). Expect `Open snapshot` on one line, the revision reference wrapping inside the row without clipping or widening the inspector, no horizontal scrollbar, and all four inspector tabs still inside the narrow column.
+
+Report pass/fail for each step. Supply only a screenshot that shows a visible problem, or one screenshot of the Decisions linked row with the long revision name to confirm the layout fix. Do not claim an agent ran any check.
+
+### Git handoff
+
+Session began with a clean working tree on `main` at `0b09326` tracking `origin/main` at `git@github.com-personal:riffsmith/Parley.git`; no stash and no uncommitted S10B or owner work existed. Session files are four web source/test files and five documentation files; there are no mixed pre-existing or owner files, and no generated or ignored paths should be staged.
+
+Inspect first (read-only):
+
+```sh
+git status --short --branch -uall
+git diff --name-status
+git ls-files --others --exclude-standard
+git diff --cached --name-status
+git branch -vv
+git remote -v
+git log --oneline '@{upstream}..HEAD'
+git stash list
+git diff --check
+```
+
+Owner staging (explicit intended session paths only):
+
+```sh
+git add -- \
+  apps/web/src/diagrams/DiagramDecisions.tsx \
+  apps/web/src/diagrams/DiagramComments.tsx \
+  apps/web/src/diagrams/decisions.test.ts \
+  apps/web/src/diagrams/comments.test.ts \
+  docs/implementation/task-breakdown.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/latest-session-report.md \
+  docs/handover/project-status.md
+```
+
+Review staged diff and commit/push:
+
+```sh
+git status --short --branch -uall
+git diff --cached --name-status
+git diff --cached --check
+git diff --cached
+git commit -m "Keep decision snapshot actions legible and align comment error spacing"
+git push origin main
+```
+
+If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes.
+
+## S12 local school demo packaging and verification
+
+Status: S12 (including S12-A and S12-B) is `IMPLEMENTED_AWAITING_USER_VERIFICATION`. S11 and S11-A remain `IMPLEMENTED_AWAITING_USER_VERIFICATION`; Day 4 (S11–S12) is not complete. The owner will run the combined S11/S12 checks below. No browser was operated, automated or screenshotted by any agent; no acceptance was marked on the owner's behalf.
+
+### Delegation, skills and boundaries
+
+Runtime subagent delegation was unavailable in this harness: `spawn_agents` rejected the project role names (`backend-engineer`, `frontend-engineer`, `qa-reviewer`) and only the `researcher-web` agent is exposed. The orchestrator kept the three intended boundaries directly — (1) local setup and smoke verification, (2) sample diagrams and demo instructions, (3) acceptance-checklist review — and records that this is a review limit, not independent QA. The applicable repo skills were read and applied: `frontend-design` for sample legibility, labels and restrained copy, and `react-flow-skill` entry guidance for the verified canvas interactions (palette placement, drag, connect, delete, properties, pan/zoom, read-only preview). No Karpathy skill is installed in `.agents/skills/` (only `frontend-design` and `react-flow-skill`); noted and skipped.
+
+### What S12 delivered (docs only; no application code)
+
+- **Fresh-checkout runbook:** updated `README.md` local setup and rewrote `docs/implementation/demonstration-plan.md` as the complete runbook: prerequisites (Node ≥24, pnpm 12.20+ within major 12, Docker/Compose, ports), local `.env` from the template without real credentials, `pnpm install`, `pnpm db:up`, one-time disposable `parley_test` creation, `pnpm db:migrate`, separate `pnpm dev:api` / `pnpm dev:web`, URL and ready signs. It distinguishes the persistent demo/development `parley` database from the disposable `parley_test` database that integration tests migrate and truncate.
+- **Two sample recipes (existing palette only; no seeder/importer/template):** because no safe committed sample mechanism exists, the runbook gives short owner-driven recipes:
+  1. **Checkout Timeout Review:** `Server` nodes `Load balancer`, `Old checkout`, `Healthy checkout` laid out left to right; one connection `Load balancer` → `Old checkout`; discussion anchored to the `Load balancer` node; the change removes that connection and connects `Load balancer` → `Healthy checkout`.
+  2. **How Parley works:** `Rectangle` `Browser / user profiles` → `Rectangle` `React + React Flow editor` → `API service` `Fastify API` → `Database` `PostgreSQL`; connections labeled `HTTP / WebSocket` (editor → API) and `SQL` (API → database), optional `browser` on the first link, and a `Text` note that presence is temporary while graph changes and review records persist.
+- **Spoken demo and fallback:** short two-minute script and an owner-prepared completed-fixture fallback (`Checkout Timeout Review — completed backup`) showing the resolved load balancer thread, Before → After comparison (Added 1 / Removed 1 / Changed 0) and linked decision. It states that comments/decisions are HTTP-only (Refresh required) and does not assume clone, restore, instant comment sync or live decision delivery.
+- **No scope expansion:** no hosting, new feature, schema, migration, dependency, protocol, stencil, seeder, importer, template system or unrelated bug fix.
+
+### Verification results (agent, this harness)
+
+- Environment: Node 26.13.1, pnpm 12.29.0, Docker 29.10.2 / Compose 5.8.1, PostgreSQL 17 container `parley-postgres-1` healthy. The owner's development `parley` database and running servers on 127.0.0.1:3001 and 5173 were not touched.
+- Fresh empty disposable database check: created `parley_s12_smoke_test`, ran `DATABASE_URL=.../parley_s12_smoke_test pnpm db:migrate` → `Database migrations applied`; verified `diagram_decisions`, `diagram_operation_receipts`, `diagram_revisions`, `diagram_thread_replies`, `diagram_threads`, `diagrams`, `sessions`, `users`, `workspace_memberships`, `workspaces` present; dropped the database afterwards.
+- Documented launch smoke on alternate ports with that disposable database (`API_PORT=3101 pnpm --filter @parley/api dev`; `API_PORT=3101 pnpm --filter @parley/web exec vite --port 5183 --strictPort`): API log printed `Parley API listening at http://127.0.0.1:3101`; `curl -fsS http://127.0.0.1:3101/api/health` → `{"status":"ok"}`; Vite printed `Local: http://127.0.0.1:5183/` and served `<title>Parley</title>`; proxied `curl -fsS http://127.0.0.1:5183/api/health` → `{"status":"ok"}`. Both processes were stopped after the check.
+- `pnpm install --frozen-lockfile` — passed.
+- `pnpm typecheck` — passed.
+- `pnpm lint` — passed.
+- `pnpm format:check` — passed after formatting the new runbook with Prettier.
+- `pnpm test` — **39 files / 539 tests passed** on isolated `TEST_DATABASE_URL` (`parley_test`), including real-PostgreSQL integration, WebSocket realtime and authenticated review-flow suites (`realtime.integration.test.ts` 17, `live-editor.integration.test.ts` 3, `realtime-client.integration.test.ts` 2, `comments.integration.test.ts` 15, `revisions.integration.test.ts` 12, `decisions.integration.test.ts` 14, `diagrams-save.integration.test.ts` 16).
+- `pnpm build` — passed; the pre-existing React Flow >500 kB chunk notice remains (601.45 kB JS chunk).
+- `git diff --check` — passed.
+- Could not check: browser interaction, rendered wrapping/spacing, screenshots and the owner's two-profile rehearsal/fallback (owner-only browser policy).
+
+### One combined S11/S12 owner acceptance checklist
+
+Run this single pass at the final checkout; it covers S11 and S12 together, so no checks are repeated elsewhere.
+
+1. **Fresh-checkout setup and terminal regression.** Follow the [demo runbook](../implementation/demonstration-plan.md) from `pnpm install --frozen-lockfile` through `.env`, `pnpm db:up`, one-time `parley_test` creation, `pnpm db:migrate`, and separate `pnpm dev:api` / `pnpm dev:web`. Confirm the ready signs and `http://127.0.0.1:5173`. Then run the full terminal regression once in a fresh terminal:
+
+   ```sh
+   pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && git diff --check
+   ```
+
+   Expected: all commands succeed; `pnpm test` reports **39 files / 539 tests passed** on `parley_test`; the build shows only the pre-existing >500 kB React Flow chunk notice. Agent results from S12 already recorded 39/539 with typecheck, lint, format, build and diff check passing on isolated resources; this owner run is the acceptance evidence. On failure capture the exact command, exit code, full failing output/test name, the database name shown by the test harness, and the failing suite name.
+
+2. **Two-profile review journey on the disposable Checkout Timeout Review diagram.** In separate owner and member browser profiles on the shared workspace: in the owner profile confirm the load balancer, Old checkout and Healthy checkout are placed and `Load balancer` → `Old checkout` is connected; wait until Saved after edits settle, then in History save a revision named `Before`; in Comments with `Load balancer` selected post the discussion. In the member profile press **Refresh comments**, open the load balancer thread and reply. In the member profile delete the `Load balancer` → `Old checkout` connection and connect `Load balancer` → `Healthy checkout`; confirm the owner profile sees the change live and reaches Saved without reload. In the owner profile wait for Saved, save revision `After`, then compare `Before` → `After`: expect Added 1 / Removed 1 / Changed 0 (one removed connection, one added connection). Resolve the load balancer thread and record a decision linked to `After` (press Decisions Refresh first if the selector is stale). In the member profile press **Refresh decisions**, confirm the decision appears, press **Open snapshot**, confirm the read-only `Revision preview: After` shows the exact saved snapshot, close it with Escape, and confirm the live graph and Version line were unchanged by the review actions. Reload both profiles and confirm the graph (new route only), resolved thread, both revisions and the linked decision persist. On failure capture the step, expected versus shown state, exact error text, browser console output, the failing request's status/payload, and whether the Version line changed unexpectedly.
+
+3. **S11 polish and architecture sample legibility.** For the Comments initial-load error, in **one profile only** open DevTools → Network → request blocking, block the pattern `*threads*`, and reload the diagram page. Expect the initial Comments error alert to have the same top spacing as the loading line (not flush under the Comments heading) and to show a working **Retry** link; the other profile is unaffected because blocking is per-browser/profile. Remove the block and press **Retry** to recover. For the long revision reference, in History save a revision with a long name (for example up to 120 characters), then in Decisions record or view a decision linked to it: expect `Open snapshot` to stay on one line and the revision reference to wrap inside the narrow inspector without clipping or widening it or adding horizontal scroll. Open the **How Parley works** diagram and confirm all node and edge labels are readable at demo size (zoom to fit if needed). Also rehearse the short spoken demo and, as needed, the completed-fixture fallback in the runbook. Request screenshots only when they help verify the visual result or a failure: one screenshot of the Decisions linked row with the long revision reference (confirming `Open snapshot` and wrapping), and screenshots of any visible failure; otherwise report pass/fail per step in text. On failure capture the step, shown text/UI, console/network details.
+
+### Git handoff (combined S11 and S12)
+
+S11 is still uncommitted at the time of this report. The session began and ended on `main` at `0b09326` tracking `origin/main` at `git@github.com-personal:riffsmith/Parley.git`, with 0 commits ahead and 0 behind upstream, no stash, and no untracked files. The working tree contains S11 code/test/doc changes plus S12 documentation changes; the ledger and four handover files contain both S11 and S12 edits, so they are mixed S11/S12 files and cannot be split without hunk-level staging. All changed paths are intended session/owner work; no unrelated owner files are present. Agents made no staging, commit, push, branch or worktree changes. Do not stage `.env`, ignored files, generated `dist/` output or credentials.
+
+Read-only inspection:
+
+```sh
+git status --short --branch -uall
+git diff --name-status
+git ls-files --others --exclude-standard
+git diff --cached --name-status
+git branch -vv
+git remote -v
+git log --oneline '@{upstream}..HEAD'
+git stash list
+git diff --check
+```
+
+Owner staging (combined S11 + S12 intended paths only; S12 adds no new files):
+
+```sh
+git add -- \
+  apps/web/src/diagrams/DiagramDecisions.tsx \
+  apps/web/src/diagrams/DiagramComments.tsx \
+  apps/web/src/diagrams/decisions.test.ts \
+  apps/web/src/diagrams/comments.test.ts \
+  README.md \
+  docs/implementation/demonstration-plan.md \
+  docs/implementation/task-breakdown.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/latest-session-report.md \
+  docs/handover/project-status.md
+```
+
+Review staged diff and commit/push (suggested short plain-English message):
+
+```sh
+git status --short --branch -uall
+git diff --cached --name-status
+git diff --cached --check
+git diff --cached
+git commit -m "Document local setup and the Parley school demo"
+git push origin main
+```
+
+If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes.
