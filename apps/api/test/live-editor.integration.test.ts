@@ -29,6 +29,7 @@ import {
   moveIntents,
   nodePropertyIntent,
 } from "../../web/src/diagrams/intents.ts";
+import { nodeResizeIntent } from "../../web/src/diagrams/nodeResize.ts";
 import type { RealtimeTransportFactory } from "../../web/src/realtime/index.ts";
 import {
   TEST_ORIGIN,
@@ -575,5 +576,74 @@ describe("live editor controller against the real S5B server", () => {
     expect(fresh.version).toBe(3);
     expect(fresh.document.nodes[0]?.label).toBe("Member edit");
     expect(fresh.document).toEqual(ownerRecovered.confirmed?.document);
+  });
+
+  test("a simultaneous resize and label edit both persist without overwriting each other", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const core = start.document.nodes.find((node) => node.id === "node-core")!;
+    expect(
+      ownerEditor.enqueue(
+        nodeResizeIntent(core, {
+          position: { x: 100, y: -20 },
+          size: { width: 240, height: 96 },
+        })!,
+      ),
+    ).toBe(true);
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(core, { field: "label", value: "Backbone" })!,
+      ),
+    ).toBe(true);
+
+    const converged = await waitFor(() => {
+      const ownerSnapshot = ownerEditor.getSnapshot();
+      const memberSnapshot = memberEditor.getSnapshot();
+      if (
+        ownerSnapshot.confirmedVersion === 4 &&
+        memberSnapshot.confirmedVersion === 4 &&
+        ownerSnapshot.pendingCount === 0 &&
+        memberSnapshot.pendingCount === 0 &&
+        ownerSnapshot.saved &&
+        memberSnapshot.saved
+      ) {
+        return { ownerSnapshot, memberSnapshot };
+      }
+      return null;
+    });
+    expect(converged.ownerSnapshot.confirmed?.document).toEqual(
+      converged.memberSnapshot.confirmed?.document,
+    );
+    const finalCore = converged.ownerSnapshot.document?.nodes.find(
+      (node) => node.id === "node-core",
+    );
+    expect(finalCore).toMatchObject({
+      label: "Backbone",
+      position: { x: 100, y: -20 },
+      size: { width: 240, height: 96 },
+      shape: "rectangle",
+      colorToken: "primary-2",
+    });
+
+    const fresh = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(4);
+    expect(fresh.document).toEqual(converged.ownerSnapshot.confirmed?.document);
   });
 });

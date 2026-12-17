@@ -17,6 +17,9 @@ function cloneNode(node: DiagramNode): DiagramNode {
   return {
     ...node,
     position: { x: node.position.x, y: node.position.y },
+    ...(node.size === undefined
+      ? {}
+      : { size: { width: node.size.width, height: node.size.height } }),
   };
 }
 
@@ -90,7 +93,7 @@ export function applyConfirmedOperation(
           },
         };
       } else {
-        const { colorToken, ...changes } = payload.changes;
+        const { colorToken, position, size, ...changes } = payload.changes;
         if (changes.shape !== undefined && node.type !== "shape") {
           return null;
         }
@@ -100,6 +103,12 @@ export function applyConfirmedOperation(
         }
         if (changes.shape !== undefined) {
           updated.shape = changes.shape;
+        }
+        if (position !== undefined) {
+          updated.position = { x: position.x, y: position.y };
+        }
+        if (size !== undefined) {
+          updated.size = { width: size.width, height: size.height };
         }
         if (colorToken === null) {
           delete updated.colorToken;

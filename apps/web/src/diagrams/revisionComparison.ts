@@ -1,8 +1,9 @@
-import type {
-  DiagramDocument,
-  DiagramEdge,
-  DiagramNode,
-  DiagramNodeType,
+import {
+  diagramLimits,
+  type DiagramDocument,
+  type DiagramEdge,
+  type DiagramNode,
+  type DiagramNodeType,
 } from "@parley/shared";
 
 /**
@@ -20,9 +21,9 @@ export type RevisionElementKind = "node" | "edge";
 export type RevisionChangeType = "added" | "removed" | "changed";
 
 export type RevisionFieldDifference = {
-  /** Stable key: "type" | "label" | "position" | "shape" | "color" | "source" | "target" */
+  /** Stable key: "type" | "label" | "position" | "size" | "shape" | "color" | "source" | "target" */
   field: string;
-  /** Human label: "Type" | "Label" | "Position" | "Shape" | "Color" | "Source" | "Target" */
+  /** Human label: "Type" | "Label" | "Position" | "Size" | "Shape" | "Color" | "Source" | "Target" */
   label: string;
   /** Human-readable before value. */
   before: string;
@@ -99,6 +100,20 @@ function colorTokenLabel(token: string | undefined): string {
 
 function positionLabel(position: DiagramNode["position"]): string {
   return `(${position.x}, ${position.y})`;
+}
+
+/** Legacy nodes without a stored size render at the shared default box. */
+function normalizedSize(node: DiagramNode): { width: number; height: number } {
+  return (
+    node.size ?? {
+      width: diagramLimits.nodeDefaultWidth,
+      height: diagramLimits.nodeDefaultHeight,
+    }
+  );
+}
+
+function sizeLabel(size: { width: number; height: number }): string {
+  return `${size.width} × ${size.height}`;
 }
 
 /**
@@ -197,6 +212,19 @@ function diffNode(
       label: "Position",
       before: positionLabel(before.position),
       after: positionLabel(after.position),
+    });
+  }
+  const beforeSize = normalizedSize(before);
+  const afterSize = normalizedSize(after);
+  if (
+    beforeSize.width !== afterSize.width ||
+    beforeSize.height !== afterSize.height
+  ) {
+    fields.push({
+      field: "size",
+      label: "Size",
+      before: sizeLabel(beforeSize),
+      after: sizeLabel(afterSize),
     });
   }
   const beforeShape = normalizedShape(before);

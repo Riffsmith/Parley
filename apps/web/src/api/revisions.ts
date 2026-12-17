@@ -138,6 +138,20 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     ) {
       throw new Error("Invalid revision document node color");
     }
+    if (entry.size !== undefined) {
+      if (
+        !isRecord(entry.size) ||
+        !Object.keys(entry.size).every(
+          (key) => key === "width" || key === "height",
+        ) ||
+        typeof entry.size.width !== "number" ||
+        typeof entry.size.height !== "number" ||
+        !Number.isFinite(entry.size.width) ||
+        !Number.isFinite(entry.size.height)
+      ) {
+        throw new Error("Invalid revision document node size");
+      }
+    }
     const node: DiagramNode = {
       id: entry.id,
       type: entry.type as DiagramNodeType,
@@ -149,6 +163,10 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     }
     if (entry.colorToken !== undefined) {
       node.colorToken = entry.colorToken;
+    }
+    if (entry.size !== undefined) {
+      const size = entry.size as { width: number; height: number };
+      node.size = { width: size.width, height: size.height };
     }
     return node;
   });

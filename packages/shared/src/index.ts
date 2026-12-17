@@ -66,6 +66,14 @@ export const diagramLimits = {
   // Node coordinates are finite and inside this inclusive range. Diagrams may
   // place elements at negative coordinates, so the range is symmetric.
   coordinateLimit: 1_000_000,
+  // Optional persisted node geometry. Older documents omit size and render at
+  // the default box; resized nodes store only canonical width and height.
+  nodeDefaultWidth: 160,
+  nodeDefaultHeight: 56,
+  nodeMinWidth: 96,
+  nodeMinHeight: 44,
+  nodeMaxWidth: 2_000,
+  nodeMaxHeight: 2_000,
   // PostgreSQL integer maximum minus one, leaving room for the next version.
   maxExpectedVersion: 2_147_483_646,
 } as const;
@@ -125,6 +133,11 @@ export type DiagramNodeType =
 
 export type DiagramShapeVariant = "rectangle" | "ellipse";
 
+export type DiagramNodeSize = {
+  width: number;
+  height: number;
+};
+
 export type DiagramNode = {
   id: string;
   type: DiagramNodeType;
@@ -132,6 +145,7 @@ export type DiagramNode = {
   label: string;
   shape?: DiagramShapeVariant;
   colorToken?: string;
+  size?: DiagramNodeSize;
 };
 
 export type DiagramEdge = {
@@ -382,7 +396,9 @@ type DiagramOperationPayloads = {
   "node.move": { id: string; position: DiagramNode["position"] };
   "node.patch": {
     id: string;
-    changes: Partial<Pick<DiagramNode, "label" | "shape">> & {
+    changes: Partial<
+      Pick<DiagramNode, "label" | "shape" | "position" | "size">
+    > & {
       colorToken?: string | null;
     };
   };

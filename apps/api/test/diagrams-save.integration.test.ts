@@ -894,4 +894,45 @@ describe("committed diagram operations", () => {
     expect(current.document.nodes.at(-1)).toEqual(node);
     expect(current.document.edges).toEqual(start.document.edges);
   });
+
+  test("applies one atomic geometry patch, keeps legacy nodes unsized and rejects bad sizes", async () => {
+    const { start, apply, read } = await fixture();
+    expect("size" in start.document.nodes[0]!).toBe(false);
+    const resized = await apply({
+      opId: "resize-corner",
+      kind: "node.patch",
+      payload: {
+        id: "node-core",
+        changes: {
+          position: { x: 96, y: -24 },
+          size: { width: 240, height: 96 },
+        },
+      },
+    });
+    expect(resized.receipt.version).toBe(start.version + 1);
+    const current = await read();
+    expect(current.document.nodes[0]).toEqual({
+      ...start.document.nodes[0],
+      position: { x: 96, y: -24 },
+      size: { width: 240, height: 96 },
+    });
+    expect(current.document.nodes[0]?.label).toBe("Core router");
+    expect(current.document.nodes[0]?.shape).toBe("rectangle");
+    expect(current.document.nodes[0]?.colorToken).toBe("primary-2");
+    expect("size" in current.document.nodes[1]!).toBe(false);
+
+    await expect(
+      apply({
+        opId: "bad-size",
+        kind: "node.patch",
+        payload: {
+          id: "node-core",
+          changes: { size: { width: 10, height: 96 } },
+        },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    const unchanged = await read();
+    expect(unchanged.version).toBe(current.version);
+    expect(unchanged.document).toEqual(current.document);
+  });
 });

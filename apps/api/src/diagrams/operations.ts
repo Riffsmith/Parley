@@ -55,11 +55,17 @@ export function applyOperation(
       if (kind === "node.move") {
         nodes[index] = { ...node, position: payload.position };
       } else {
-        const { colorToken, ...changes } = payload.changes;
+        const { colorToken, position, size, ...changes } = payload.changes;
         if (changes.shape !== undefined && node.type !== "shape") {
           throw new InvalidDiagramMutationError();
         }
         const updated = { ...node, ...changes };
+        if (position !== undefined) {
+          updated.position = { x: position.x, y: position.y };
+        }
+        if (size !== undefined) {
+          updated.size = { width: size.width, height: size.height };
+        }
         if (colorToken === null) delete updated.colorToken;
         else if (colorToken !== undefined) updated.colorToken = colorToken;
         nodes[index] = updated;

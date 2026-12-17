@@ -3,6 +3,7 @@ import {
   type DiagramDocument,
   type DiagramEdge,
   type DiagramNode,
+  type DiagramNodeSize,
   type DiagramNodeType,
   type DiagramShapeVariant,
 } from "@parley/shared";
@@ -20,6 +21,7 @@ export type ParleyNodeData = {
   nodeType: DiagramNodeType;
   shape?: DiagramShapeVariant;
   colorToken?: string;
+  size?: DiagramNodeSize;
 };
 
 export type ParleyNode = Node<ParleyNodeData, "parley">;
@@ -81,12 +83,22 @@ export function toFlowNode(node: DiagramNode): ParleyNode {
   if (node.colorToken !== undefined) {
     data.colorToken = node.colorToken;
   }
-  return {
+  if (node.size !== undefined) {
+    data.size = { width: node.size.width, height: node.size.height };
+  }
+  const flowNode: ParleyNode = {
     id: node.id,
     type: "parley",
     position: { x: node.position.x, y: node.position.y },
     data,
   };
+  // React Flow reads top-level width/height for the wrapper box. Canonical
+  // size stays in data.size so measured or interaction state is never saved.
+  if (node.size !== undefined) {
+    flowNode.width = node.size.width;
+    flowNode.height = node.size.height;
+  }
+  return flowNode;
 }
 
 export function setFlowEdgeLabel(
@@ -171,6 +183,12 @@ function toDiagramNode(node: ParleyNode): DiagramNode {
   }
   if (typeof node.data.colorToken === "string") {
     diagramNode.colorToken = node.data.colorToken;
+  }
+  if (node.data.size !== undefined) {
+    diagramNode.size = {
+      width: node.data.size.width,
+      height: node.data.size.height,
+    };
   }
   return diagramNode;
 }
@@ -290,6 +308,27 @@ function isCoordinateInRange(value: number): boolean {
   );
 }
 
+function isNodeSizeInRange(value: unknown): value is DiagramNodeSize {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const size = value as Record<string, unknown>;
+  const keys = Object.keys(size);
+  return (
+    keys.length === 2 &&
+    keys.includes("width") &&
+    keys.includes("height") &&
+    typeof size.width === "number" &&
+    typeof size.height === "number" &&
+    Number.isFinite(size.width) &&
+    Number.isFinite(size.height) &&
+    size.width >= diagramLimits.nodeMinWidth &&
+    size.width <= diagramLimits.nodeMaxWidth &&
+    size.height >= diagramLimits.nodeMinHeight &&
+    size.height <= diagramLimits.nodeMaxHeight
+  );
+}
+
 /**
  * Lightweight client-side guard for the shared bounds. It prevents obvious
  * invalid saves from leaving the browser but never replaces the authoritative
@@ -337,6 +376,9 @@ export function documentValidationMessage(
       !isCoordinateInRange(node.position.y)
     ) {
       return `Node positions must stay between -${diagramLimits.coordinateLimit} and ${diagramLimits.coordinateLimit}.`;
+    }
+    if (node.size !== undefined && !isNodeSizeInRange(node.size)) {
+      return `Node sizes must be between ${diagramLimits.nodeMinWidth}×${diagramLimits.nodeMinHeight} and ${diagramLimits.nodeMaxWidth}×${diagramLimits.nodeMaxHeight}.`;
     }
     if (node.type === "shape") {
       if (node.shape === undefined || !SHAPE_VARIANTS.has(node.shape)) {

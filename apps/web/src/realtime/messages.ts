@@ -5,6 +5,7 @@ import {
   type DiagramDocument,
   type DiagramEdge,
   type DiagramNode,
+  type DiagramNodeSize,
   type DiagramNodeType,
   type DiagramOperation,
   type DiagramShapeVariant,
@@ -121,11 +122,30 @@ function parsePosition(value: unknown): DiagramNode["position"] | null {
   return { x: value.x, y: value.y };
 }
 
+function parseNodeSize(value: unknown): DiagramNodeSize | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["width", "height"])) {
+    return null;
+  }
+  if (
+    typeof value.width !== "number" ||
+    typeof value.height !== "number" ||
+    !Number.isFinite(value.width) ||
+    !Number.isFinite(value.height) ||
+    value.width < diagramLimits.nodeMinWidth ||
+    value.width > diagramLimits.nodeMaxWidth ||
+    value.height < diagramLimits.nodeMinHeight ||
+    value.height > diagramLimits.nodeMaxHeight
+  ) {
+    return null;
+  }
+  return { width: value.width, height: value.height };
+}
+
 function parseNode(value: unknown): DiagramNode | null {
   if (!isRecord(value)) {
     return null;
   }
-  const allowedKeys = ["id", "type", "position", "label", "colorToken"];
+  const allowedKeys = ["id", "type", "position", "label", "colorToken", "size"];
   if (value.type === "shape") {
     allowedKeys.push("shape");
   }
@@ -161,6 +181,13 @@ function parseNode(value: unknown): DiagramNode | null {
       return null;
     }
     node.colorToken = value.colorToken;
+  }
+  if (value.size !== undefined) {
+    const size = parseNodeSize(value.size);
+    if (!size) {
+      return null;
+    }
+    node.size = size;
   }
   return node;
 }
@@ -242,8 +269,12 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
   label?: string;
   shape?: DiagramShapeVariant;
   colorToken?: string | null;
+  position?: DiagramNode["position"];
+  size?: DiagramNodeSize;
 } | null {
-  if (!hasOnlyKeys(value, ["label", "shape", "colorToken"])) {
+  if (
+    !hasOnlyKeys(value, ["label", "shape", "colorToken", "position", "size"])
+  ) {
     return null;
   }
   const keys = Object.keys(value);
@@ -254,6 +285,8 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
     label?: string;
     shape?: DiagramShapeVariant;
     colorToken?: string | null;
+    position?: DiagramNode["position"];
+    size?: DiagramNodeSize;
   } = {};
   if (Object.hasOwn(value, "label")) {
     if (!isLabel(value.label)) {
@@ -272,6 +305,20 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
       return null;
     }
     changes.colorToken = value.colorToken as string | null;
+  }
+  if (Object.hasOwn(value, "position")) {
+    const position = parsePosition(value.position);
+    if (!position) {
+      return null;
+    }
+    changes.position = position;
+  }
+  if (Object.hasOwn(value, "size")) {
+    const size = parseNodeSize(value.size);
+    if (!size) {
+      return null;
+    }
+    changes.size = size;
   }
   return changes;
 }

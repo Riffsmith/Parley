@@ -902,6 +902,82 @@ describe("compareRevisionDocuments", () => {
     expect(before).toEqual(beforeCopy);
     expect(after).toEqual(afterCopy);
   });
+  it("reports node size changes and treats an absent legacy size as the default box", () => {
+    const legacy = document(
+      [{ id: "n1", type: "router", position: { x: 0, y: 0 }, label: "N" }],
+      [],
+    );
+    const explicitDefault = document(
+      [
+        {
+          id: "n1",
+          type: "router",
+          position: { x: 0, y: 0 },
+          label: "N",
+          size: { width: 160, height: 56 },
+        },
+      ],
+      [],
+    );
+    expect(compareRevisionDocuments(legacy, explicitDefault).identical).toBe(
+      true,
+    );
+
+    const resized = document(
+      [
+        {
+          id: "n1",
+          type: "router",
+          position: { x: 0, y: 0 },
+          label: "N",
+          size: { width: 220, height: 90 },
+        },
+      ],
+      [],
+    );
+    expect(
+      compareRevisionDocuments(legacy, resized).changed[0]?.fields,
+    ).toEqual([
+      {
+        field: "size",
+        label: "Size",
+        before: "160 × 56",
+        after: "220 × 90",
+      },
+    ]);
+
+    const before = document(
+      [
+        {
+          id: "n1",
+          type: "shape",
+          shape: "ellipse",
+          position: { x: 0, y: 0 },
+          label: "A",
+          colorToken: "accent",
+        },
+      ],
+      [],
+    );
+    const after = document(
+      [
+        {
+          id: "n1",
+          type: "server",
+          position: { x: 3, y: 4 },
+          label: "B",
+          colorToken: "danger",
+          size: { width: 200, height: 80 },
+        },
+      ],
+      [],
+    );
+    expect(
+      compareRevisionDocuments(before, after).changed[0]?.fields.map(
+        (field) => field.field,
+      ),
+    ).toEqual(["type", "label", "position", "size", "shape", "color"]);
+  });
 });
 
 describe("revisionComparison result shape", () => {

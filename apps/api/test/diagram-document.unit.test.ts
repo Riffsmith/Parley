@@ -8,6 +8,13 @@ import {
   DIAGRAM_MAX_EDGES,
   DIAGRAM_MAX_EXPECTED_VERSION,
   DIAGRAM_MAX_NODES,
+  DIAGRAM_NODE_DEFAULT_HEIGHT,
+  DIAGRAM_NODE_DEFAULT_WIDTH,
+  DIAGRAM_NODE_MAX_HEIGHT,
+  DIAGRAM_NODE_MAX_WIDTH,
+  DIAGRAM_NODE_MIN_HEIGHT,
+  DIAGRAM_NODE_MIN_WIDTH,
+  parseDiagramOperation,
   validateSaveDiagramInput,
 } from "../src/diagrams/validation.ts";
 
@@ -106,6 +113,81 @@ describe("validateSaveDiagramInput", () => {
       "source",
       "target",
     ]);
+  });
+
+  test("accepts optional canonical node size and keeps legacy nodes without size", () => {
+    const legacy = validateSaveDiagramInput(bodyWith(validDocument()));
+    expect(legacy.ok).toBe(true);
+    if (!legacy.ok) {
+      return;
+    }
+    expect(legacy.value.nodes.every((node) => !("size" in node))).toBe(true);
+
+    const sized = validDocument();
+    sized.nodes[0] = {
+      ...sized.nodes[0]!,
+      size: { width: 240.5, height: 120 },
+    };
+    const result = validateSaveDiagramInput(bodyWith(sized));
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.value.nodes[0]?.size).toEqual({ width: 240.5, height: 120 });
+    expect(Object.keys(result.value.nodes[0]!).sort()).toEqual([
+      "colorToken",
+      "id",
+      "label",
+      "position",
+      "shape",
+      "size",
+      "type",
+    ]);
+  });
+
+  test("rejects invalid and out-of-bounds node sizes", () => {
+    const base = validDocument().nodes[0]!;
+    const sizes: unknown[] = [
+      null,
+      "160x56",
+      {},
+      { width: DIAGRAM_NODE_MIN_WIDTH - 1, height: 56 },
+      { width: 160, height: DIAGRAM_NODE_MIN_HEIGHT - 1 },
+      { width: DIAGRAM_NODE_MAX_WIDTH + 1, height: 56 },
+      { width: 160, height: DIAGRAM_NODE_MAX_HEIGHT + 1 },
+      { width: Number.POSITIVE_INFINITY, height: 56 },
+      { width: 160, height: Number.NaN },
+      { width: "160", height: 56 },
+      { width: 160 },
+      { width: 160, height: 56, depth: 10 },
+    ];
+    for (const size of sizes) {
+      expectFieldUnder(
+        "document.nodes[0].size",
+        bodyWith({
+          ...validDocument(),
+          nodes: [{ ...base, size }],
+          edges: [],
+        }),
+      );
+    }
+    expect(
+      validateSaveDiagramInput(
+        bodyWith({
+          ...validDocument(),
+          nodes: [
+            {
+              ...base,
+              size: {
+                width: DIAGRAM_NODE_MIN_WIDTH,
+                height: DIAGRAM_NODE_MIN_HEIGHT,
+              },
+            },
+          ],
+          edges: [],
+        }),
+      ).ok,
+    ).toBe(true);
   });
 
   test("accepts an empty document at any valid version", () => {
@@ -490,6 +572,84 @@ describe("validateSaveDiagramInput", () => {
   });
 });
 
+describe("geometry operation validation", () => {
+  test("accepts size-only and atomic position-plus-size patches", () => {
+    expect(
+      parseDiagramOperation({
+        opId: "resize-size",
+        kind: "node.patch",
+        payload: {
+          id: "node-1",
+          changes: { size: { width: 240, height: 96 } },
+        },
+      }),
+    ).toEqual({
+      opId: "resize-size",
+      kind: "node.patch",
+      payload: {
+        id: "node-1",
+        changes: { size: { width: 240, height: 96 } },
+      },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "resize-corner",
+        kind: "node.patch",
+        payload: {
+          id: "node-1",
+          changes: {
+            position: { x: 40, y: -20 },
+            size: { width: 240, height: 96 },
+          },
+        },
+      }),
+    ).toEqual({
+      opId: "resize-corner",
+      kind: "node.patch",
+      payload: {
+        id: "node-1",
+        changes: {
+          position: { x: 40, y: -20 },
+          size: { width: 240, height: 96 },
+        },
+      },
+    });
+  });
+
+  test("rejects invalid geometry changes and keeps label patches valid", () => {
+    const cases: unknown[] = [
+      { size: { width: DIAGRAM_NODE_MIN_WIDTH - 1, height: 56 } },
+      { size: { width: 160, height: DIAGRAM_NODE_MAX_HEIGHT + 1 } },
+      { size: { width: Number.NaN, height: 56 } },
+      { size: { width: 160, height: 56, extra: true } },
+      { position: { x: DIAGRAM_COORDINATE_LIMIT + 1, y: 0 } },
+      { position: { x: 0, y: 0, z: 0 } },
+      { position: null },
+      { label: "Ok", size: null },
+    ];
+    for (const changes of cases) {
+      expect(() =>
+        parseDiagramOperation({
+          opId: "bad-geometry",
+          kind: "node.patch",
+          payload: { id: "node-1", changes },
+        }),
+      ).toThrow();
+    }
+    expect(
+      parseDiagramOperation({
+        opId: "rename",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { label: "Renamed" } },
+      }),
+    ).toEqual({
+      opId: "rename",
+      kind: "node.patch",
+      payload: { id: "node-1", changes: { label: "Renamed" } },
+    });
+  });
+});
+
 describe("mirrored diagram save limits", () => {
   test("API validation constants match the shared diagramLimits contract", () => {
     // The API keeps local copies of the save-document bounds because Node runs
@@ -506,6 +666,12 @@ describe("mirrored diagram save limits", () => {
       diagramLimits.colorTokenMaxLength,
     );
     expect(DIAGRAM_COORDINATE_LIMIT).toBe(diagramLimits.coordinateLimit);
+    expect(DIAGRAM_NODE_DEFAULT_WIDTH).toBe(diagramLimits.nodeDefaultWidth);
+    expect(DIAGRAM_NODE_DEFAULT_HEIGHT).toBe(diagramLimits.nodeDefaultHeight);
+    expect(DIAGRAM_NODE_MIN_WIDTH).toBe(diagramLimits.nodeMinWidth);
+    expect(DIAGRAM_NODE_MIN_HEIGHT).toBe(diagramLimits.nodeMinHeight);
+    expect(DIAGRAM_NODE_MAX_WIDTH).toBe(diagramLimits.nodeMaxWidth);
+    expect(DIAGRAM_NODE_MAX_HEIGHT).toBe(diagramLimits.nodeMaxHeight);
     expect(DIAGRAM_MAX_EXPECTED_VERSION).toBe(diagramLimits.maxExpectedVersion);
   });
 });

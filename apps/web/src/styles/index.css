@@ -305,6 +305,32 @@
   .parley-flow .react-flow__attribution a {
     color: var(--color-text-secondary);
   }
+
+  /* Corner resize targets stay subtle until the node is hovered or selected.
+     Their built-in diagonal cursors and corner positions are kept. */
+  .parley-flow .react-flow__resize-control.parley-resize-handle {
+    width: 9px;
+    height: 9px;
+    border: 1px solid var(--color-surface-panel);
+    border-radius: 2px;
+    background-color: var(--color-accent);
+    box-shadow: 0 0 0 1px var(--color-accent);
+    opacity: 0;
+    transition: opacity 120ms ease;
+    z-index: 2;
+  }
+
+  .parley-flow
+    .react-flow__node:hover
+    .react-flow__resize-control.parley-resize-handle,
+  .parley-flow
+    .react-flow__node.selected
+    .react-flow__resize-control.parley-resize-handle,
+  .parley-flow
+    .react-flow__node:focus-within
+    .react-flow__resize-control.parley-resize-handle {
+    opacity: 1;
+  }
 }
 
 /* React Flow's own edge rules are unlayered. Keep the canvas overrides

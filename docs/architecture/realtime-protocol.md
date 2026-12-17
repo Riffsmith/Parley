@@ -101,24 +101,24 @@ The envelope is sanitized and consistent with the HTTP API. Ordinary rejected ed
 
 The operation envelope is exactly `{opId, kind, payload}`. Operation IDs are 1–128 characters from `A–Z a–z 0–9 _ -`; clients generate fresh IDs and preserve them on retry. The authenticated caller supplies actor, workspace and diagram separately. Operations carry no expected version, and each new acceptance advances the current locked version by one. HTTP Save retains its expected-version check.
 
-| Kind          | Payload                                                            |
-| ------------- | ------------------------------------------------------------------ |
-| `node.create` | `{node}` with a complete v1 node                                   |
-| `node.move`   | `{id, position: {x, y}}` after drag completion                     |
-| `node.patch`  | `{id, changes}` with one or more of `label`, `shape`, `colorToken` |
-| `node.delete` | `{id}`                                                             |
-| `edge.create` | `{edge}` with a complete v1 edge                                   |
-| `edge.patch`  | `{id, changes}` with one or more of `label`, `colorToken`          |
-| `edge.delete` | `{id}`                                                             |
+| Kind          | Payload                                                                                |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `node.create` | `{node}` with a complete v1 node                                                       |
+| `node.move`   | `{id, position: {x, y}}` after drag completion                                         |
+| `node.patch`  | `{id, changes}` with one or more of `label`, `shape`, `colorToken`, `position`, `size` |
+| `node.delete` | `{id}`                                                                                 |
+| `edge.create` | `{edge}` with a complete v1 edge                                                       |
+| `edge.patch`  | `{id, changes}` with one or more of `label`, `colorToken`                              |
+| `edge.delete` | `{id}`                                                                                 |
 
-Omitted patch fields stay as they were. `colorToken: null` clears an optional color. Empty labels are valid strings. For edge patches, `label: null` clears the optional label. Node type, element IDs and edge endpoints cannot be patched. A missing target (including repeated delete under a fresh op ID), a missing endpoint or a currently occupied element ID is a conflict. Node delete removes incident edges atomically. Clients must generate fresh element IDs and never reuse retired IDs, as with full-document saves.
+Omitted patch fields stay as they were. `colorToken: null` clears an optional color. Empty labels are valid strings. For edge patches, `label: null` clears the optional label. Node type, element IDs and edge endpoints cannot be patched. A node's optional `size` is `{width, height}` within the shared bounds (legacy nodes without `size` keep default dimensions); `node.patch` may update `size` and `position` together as one atomic geometry change, and it never touches omitted fields such as `label`. A missing target (including repeated delete under a fresh op ID), a missing endpoint or a currently occupied element ID is a conflict. Node delete removes incident edges atomically. Clients must generate fresh element IDs and never reuse retired IDs, as with full-document saves.
 
 The durable receipt contains the canonical operation and its accepted version. Object key order does not affect replay equality. Access is checked before receipt lookup. Exact replays return the original version and operation with a replay indicator, even if subsequent edits removed the target. The canonical delete operation implies the same incident-edge cleanup on peers. The transport acknowledges a replay without broadcasting it again.
 
 ## Editor integration (S6B)
 
 - **Socket-only writes:** `apps/web/src/diagrams/liveEditor.ts` wraps `DiagramRealtimeClient`. HTTP metadata requests may supply the workspace and diagram name, but the editor takes its initial graph and version only from the authorized socket snapshot. The live editor never calls HTTP PUT and has no PUT fallback; the existing HTTP API is unchanged.
-- **Local overlay and ordering:** palette placement, drag-end moves, connections, deletion and Properties edits become the seven S5A operations in `intents.ts`. The controller keeps an ordered local overlay separate from the confirmed graph and sends one operation at a time. Intermediate pointer positions are never sent; a node move is sent at drag end. Multi-selection deletion sends selected node deletes in document order, then selected edge deletes whose endpoints remain.
+- **Local overlay and ordering:** palette placement, drag-end moves, connections, deletion and Properties edits become the seven S5A operations in `intents.ts`; corner-drag resizing uses `nodeResize.ts` to send one `node.patch` with canonical size and, when needed, position at drag end. The controller keeps an ordered local overlay separate from the confirmed graph and sends one operation at a time. Intermediate pointer positions and resize previews are never sent; a node move is sent at drag end. Multi-selection deletion sends selected node deletes in document order, then selected edge deletes whose endpoints remain.
 - **Acknowledgement and broadcast:** an ack confirms receipt only. Broadcasts update the confirmed graph, and Saved is shown only after the confirmed version includes the accepted operation. Broadcast-before-ack and duplicate/older broadcasts never apply an edit twice or roll the version back. A replay ack resolves without a broadcast and does not roll back. Remote broadcasts update the draft without being fed back into submit.
 - **Uncertainty and resync:** on denial, conflict, close or resync-required, unconfirmed operations stay visible with a count and an explicit Resync or Reconnect action. Unknown outcomes are never replayed automatically. A fresh snapshot after explicit resync/reconnect is authoritative and drops unconfirmed overlays with a visible notice instead of silently overwriting remote work. Session expiry routes through the existing auth expiry path; join denial remains non-disclosing.
 - **Scope and cleanup:** the controller is scoped to workspace, diagram and signed-in user. Route or account changes unsubscribe, stop the controller and close the socket, and stale events cannot update the next editor. Offline queues and merge tooling remain out of scope.

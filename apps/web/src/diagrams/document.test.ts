@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { DiagramDocument } from "@parley/shared";
+import { diagramLimits, type DiagramDocument } from "@parley/shared";
 import {
   createEdgeId,
   createNodeId,
@@ -241,5 +241,66 @@ describe("diagram document adapter", () => {
     expect(documentValidationMessage(outOfRange)).toBe(
       "Node positions must stay between -1000000 and 1000000.",
     );
+  });
+
+  test("keeps legacy nodes without size on their default box", () => {
+    const flow = toFlow(STORED_DOCUMENT);
+    for (const node of flow.nodes) {
+      expect(node.data.size).toBeUndefined();
+      expect(node.width).toBeUndefined();
+      expect(node.height).toBeUndefined();
+    }
+    expect(documentValidationMessage(STORED_DOCUMENT)).toBeNull();
+    expect(toDocument(flow.nodes, flow.edges, 7)).toEqual(STORED_DOCUMENT);
+  });
+
+  test("round-trips canonical node size and ignores measured or resizing state", () => {
+    const sized: DiagramDocument = {
+      ...STORED_DOCUMENT,
+      nodes: [
+        { ...STORED_DOCUMENT.nodes[0]!, size: { width: 260, height: 110 } },
+        ...STORED_DOCUMENT.nodes.slice(1),
+      ],
+    };
+    const flow = toFlow(sized);
+    expect(flow.nodes[0]?.data.size).toEqual({ width: 260, height: 110 });
+    expect(flow.nodes[0]?.width).toBe(260);
+    expect(flow.nodes[0]?.height).toBe(110);
+    const uiNodes: ParleyNode[] = flow.nodes.map((node, index) =>
+      index === 0
+        ? {
+            ...node,
+            width: 999,
+            height: 999,
+            measured: { width: 999, height: 999 },
+            resizing: true,
+            selected: true,
+          }
+        : node,
+    );
+    expect(toDocument(uiNodes, flow.edges, 7)).toEqual(sized);
+    expect(documentValidationMessage(sized)).toBeNull();
+    expect(toDocument(toFlow(sized).nodes, flow.edges, 7)).toEqual(sized);
+  });
+
+  test("rejects node sizes outside the shared bounds", () => {
+    const base = STORED_DOCUMENT.nodes[0]!;
+    const message = `Node sizes must be between ${diagramLimits.nodeMinWidth}×${diagramLimits.nodeMinHeight} and ${diagramLimits.nodeMaxWidth}×${diagramLimits.nodeMaxHeight}.`;
+    const invalidSizes = [
+      { width: diagramLimits.nodeMinWidth - 1, height: 56 },
+      { width: 160, height: diagramLimits.nodeMinHeight - 1 },
+      { width: diagramLimits.nodeMaxWidth + 1, height: 56 },
+      { width: 160, height: diagramLimits.nodeMaxHeight + 1 },
+      { width: Number.NaN, height: 56 },
+    ];
+    for (const size of invalidSizes) {
+      expect(
+        documentValidationMessage({
+          ...STORED_DOCUMENT,
+          nodes: [{ ...base, size }],
+          edges: [],
+        }),
+      ).toBe(message);
+    }
   });
 });

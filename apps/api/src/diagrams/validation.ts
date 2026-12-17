@@ -23,6 +23,12 @@ export const DIAGRAM_ELEMENT_ID_MAX_LENGTH = 128;
 export const DIAGRAM_LABEL_MAX_LENGTH = 200;
 export const DIAGRAM_COLOR_TOKEN_MAX_LENGTH = 32;
 export const DIAGRAM_COORDINATE_LIMIT = 1_000_000;
+export const DIAGRAM_NODE_DEFAULT_WIDTH = 160;
+export const DIAGRAM_NODE_DEFAULT_HEIGHT = 56;
+export const DIAGRAM_NODE_MIN_WIDTH = 96;
+export const DIAGRAM_NODE_MIN_HEIGHT = 44;
+export const DIAGRAM_NODE_MAX_WIDTH = 2_000;
+export const DIAGRAM_NODE_MAX_HEIGHT = 2_000;
 export const DIAGRAM_MAX_EXPECTED_VERSION = 2_147_483_646;
 
 // Diagram document v1 vocabulary. Mirrors DiagramNodeType and
@@ -147,6 +153,38 @@ function validatePosition(
   return ok;
 }
 
+function validateNodeSize(
+  value: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): boolean {
+  if (!isRecord(value)) {
+    fieldErrors[path] = "Size must contain width and height.";
+    return false;
+  }
+  reportUnknownKeys(value, ["width", "height"], path, fieldErrors);
+  let ok = true;
+  const bounds = {
+    width: [DIAGRAM_NODE_MIN_WIDTH, DIAGRAM_NODE_MAX_WIDTH] as const,
+    height: [DIAGRAM_NODE_MIN_HEIGHT, DIAGRAM_NODE_MAX_HEIGHT] as const,
+  };
+  for (const axis of ["width", "height"] as const) {
+    const measurement = value[axis];
+    const [min, max] = bounds[axis];
+    if (
+      typeof measurement !== "number" ||
+      !Number.isFinite(measurement) ||
+      measurement < min ||
+      measurement > max
+    ) {
+      fieldErrors[`${path}.${axis}`] =
+        `Node ${axis} must be a finite number between ${min} and ${max}.`;
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 function validateLabel(
   value: unknown,
   required: boolean,
@@ -180,7 +218,7 @@ function validateNodeEntry(
   }
   // shape is allowed only for type "shape"; every other key outside the
   // contract (UI state such as selected, data, width) is rejected.
-  const allowedKeys = ["id", "type", "position", "label", "colorToken"];
+  const allowedKeys = ["id", "type", "position", "label", "colorToken", "size"];
   if (entry.type === "shape") {
     allowedKeys.push("shape");
   }
@@ -214,6 +252,11 @@ function validateNodeEntry(
       ok = false;
     }
   }
+  if (entry.size !== undefined) {
+    if (!validateNodeSize(entry.size, `${path}.size`, fieldErrors)) {
+      ok = false;
+    }
+  }
   if (!ok) {
     return null;
   }
@@ -234,6 +277,13 @@ function validateNodeEntry(
   }
   if (entry.colorToken !== undefined) {
     node.colorToken = entry.colorToken as string;
+  }
+  if (entry.size !== undefined) {
+    const size = entry.size as Record<string, unknown>;
+    node.size = {
+      width: (size.width as number) + 0,
+      height: (size.height as number) + 0,
+    };
   }
   return node;
 }
@@ -570,14 +620,16 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
       const { changes } = payload;
       const keys =
         kind === "node.patch"
-          ? ["label", "shape", "colorToken"]
+          ? ["label", "shape", "colorToken", "position", "size"]
           : ["label", "colorToken"];
       if (Object.keys(changes).length > 0 && hasOnlyKeys(changes, keys)) {
-        const { label, colorToken, shape } = changes;
+        const { label, colorToken, shape, position, size } = changes;
         const patch: {
           label?: string;
           colorToken?: string | null;
           shape?: "rectangle" | "ellipse";
+          position?: DiagramNode["position"];
+          size?: NonNullable<DiagramNode["size"]>;
         } = {};
         if (Object.hasOwn(changes, "colorToken")) {
           if (
@@ -593,6 +645,32 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
             throw new InvalidDiagramMutationError();
           }
           patch.shape = shape;
+        }
+        if (kind === "node.patch" && Object.hasOwn(changes, "position")) {
+          if (
+            !isRecord(position) ||
+            !validatePosition(position, "position", errors) ||
+            Object.keys(errors).length > 0
+          ) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.position = {
+            x: (position.x as number) + 0,
+            y: (position.y as number) + 0,
+          };
+        }
+        if (kind === "node.patch" && Object.hasOwn(changes, "size")) {
+          if (
+            !isRecord(size) ||
+            !validateNodeSize(size, "size", errors) ||
+            Object.keys(errors).length > 0
+          ) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.size = {
+            width: (size.width as number) + 0,
+            height: (size.height as number) + 0,
+          };
         }
         if (Object.hasOwn(changes, "label")) {
           if (kind === "edge.patch" && label === null) {

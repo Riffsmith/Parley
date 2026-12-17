@@ -15,6 +15,7 @@ import {
   nodeCreateIntent,
   nodePropertyIntent,
 } from "./intents.ts";
+import { nodeResizeIntent } from "./nodeResize.ts";
 import {
   LiveDiagramEditor,
   type LiveDiagramEditorOptions,
@@ -1417,5 +1418,125 @@ describe("S7A automatic recovery and fresh-snapshot reconciliation", () => {
     expect(snapshot.recovery).toBeNull();
     expect(expired).toEqual([USER_ID]);
     editor.stop();
+  });
+});
+
+describe("node resize convergence and preservation", () => {
+  test("commits one geometry patch at drag end and keeps a remote label edit", async () => {
+    const { editor, transports } = setup();
+    const transport = connectReady(editor, transports);
+    const original = baseDocument(2).nodes[0]!;
+    expect(
+      editor.enqueue(
+        nodeResizeIntent(original, {
+          position: { x: 100, y: 20 },
+          size: { width: 260, height: 110 },
+        })!,
+      ),
+    ).toBe(true);
+    expect(transport.operations()).toEqual([
+      {
+        opId: expect.any(String),
+        kind: "node.patch",
+        payload: {
+          id: "node-core",
+          changes: {
+            position: { x: 100, y: 20 },
+            size: { width: 260, height: 110 },
+          },
+        },
+      },
+    ]);
+    const resize = transport.operations()[0]!;
+
+    // A peer renames the same node first. The local overlay still shows the
+    // pending resize and the newly confirmed label together.
+    transport.emitMessage({
+      type: "broadcast",
+      opId: "remote-label",
+      version: 3,
+      operation: {
+        opId: "remote-label",
+        kind: "node.patch",
+        payload: { id: "node-core", changes: { label: "Remote backbone" } },
+      },
+    });
+    let draft = editor.getSnapshot().document;
+    expect(draft?.nodes[0]?.label).toBe("Remote backbone");
+    expect(draft?.nodes[0]?.position).toEqual({ x: 100, y: 20 });
+    expect(draft?.nodes[0]?.size).toEqual({ width: 260, height: 110 });
+    expect(draft?.nodes[0]?.shape).toBe("rectangle");
+    expect(draft?.nodes[0]?.colorToken).toBe("primary-2");
+
+    transport.emitMessage({
+      type: "ack",
+      opId: resize.opId,
+      receipt: { operation: resize as never, version: 4 },
+      replayed: false,
+    });
+    transport.emitMessage({
+      type: "broadcast",
+      opId: resize.opId,
+      version: 4,
+      operation: resize as never,
+    });
+    await flush();
+    const snapshot = editor.getSnapshot();
+    expect(snapshot.saved).toBe(true);
+    expect(snapshot.confirmedVersion).toBe(4);
+    draft = snapshot.document;
+    expect(draft?.nodes[0]?.label).toBe("Remote backbone");
+    expect(draft?.nodes[0]?.position).toEqual({ x: 100, y: 20 });
+    expect(draft?.nodes[0]?.size).toEqual({ width: 260, height: 110 });
+    expect(original.size).toBeUndefined();
+    expect(original.position).toEqual({ x: 120, y: -40 });
+  });
+
+  test("keeps a pending local label edit when a remote resize converges", async () => {
+    const { editor, transports } = setup();
+    const transport = connectReady(editor, transports);
+    expect(
+      editor.enqueue({
+        kind: "node.patch",
+        payload: { id: "node-core", changes: { label: "Local backbone" } },
+      }),
+    ).toBe(true);
+    const labelOperation = transport.operations()[0]!;
+
+    transport.emitMessage({
+      type: "broadcast",
+      opId: "remote-resize",
+      version: 3,
+      operation: {
+        opId: "remote-resize",
+        kind: "node.patch",
+        payload: {
+          id: "node-core",
+          changes: { size: { width: 280, height: 120 } },
+        },
+      },
+    });
+    let draft = editor.getSnapshot().document;
+    expect(draft?.nodes[0]?.label).toBe("Local backbone");
+    expect(draft?.nodes[0]?.size).toEqual({ width: 280, height: 120 });
+
+    transport.emitMessage({
+      type: "ack",
+      opId: labelOperation.opId,
+      receipt: { operation: labelOperation as never, version: 4 },
+      replayed: false,
+    });
+    transport.emitMessage({
+      type: "broadcast",
+      opId: labelOperation.opId,
+      version: 4,
+      operation: labelOperation as never,
+    });
+    await flush();
+    const snapshot = editor.getSnapshot();
+    expect(snapshot.saved).toBe(true);
+    draft = snapshot.document;
+    expect(draft?.nodes[0]?.label).toBe("Local backbone");
+    expect(draft?.nodes[0]?.size).toEqual({ width: 280, height: 120 });
   });
 });

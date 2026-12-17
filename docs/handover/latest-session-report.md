@@ -593,3 +593,93 @@ git push origin main
 ```
 
 If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes.
+
+## Post-MVP corner-drag node resizing
+
+Status: **`IMPLEMENTED_AWAITING_USER_VERIFICATION`**. This post-MVP session implements corner-drag node resizing only, after owner acceptance of S11/S12. It does not add custom colors, expand the palette or reopen Day 4.
+
+### What changed
+
+- **Narrow contract:** `DiagramNode` gains optional canonical `size: { width, height }`, with shared default 160×56 and bounds 96–2,000 wide and 44–2,000 high. Legacy documents and revision snapshots without `size` stay valid and render at the existing default size. `node.patch` also accepts `position` and `size` changes. One completed resize sends one geometry-only patch; omitted fields (such as a simultaneous label edit) are preserved. Validation exists in the API service/operation layer, web document guard, realtime parser/model and revision snapshot parser. No database migration or dependency was needed because geometry stays in the existing JSONB document.
+- **Editable canvas:** `apps/web/src/diagrams/nodeResize.ts` holds pure geometry bounds, default size and the single resize intent. `ParleyCanvasNode.tsx` uses the installed React Flow `NodeResizeControl` on the four corners only. Handles are subtle, appear on hover or selection, use the matching diagonal cursors and avoid the mid-side connection handles. Controls exist only through `NodeResizeContext`, provided by `DiagramEditorPage.tsx` when `canEdit` is true and no revision preview is open. Read-only previews use the same renderer without the provider, so they render saved sizes but no handles. Geometry uses flow coordinates under zoom and pan; drag preview is local and commits once on drag end through the existing live/local save path. Device, shape and Text boxes resize while icon and font sizes stay fixed; labels wrap and clip inside the box.
+- **History and comparison:** revision previews render saved node sizes. `revisionComparison.ts` reports `Size` as part of the existing comparison (after position) and normalizes absent legacy size to 160×56 instead of adding another comparison system.
+- **Tests added:** API validation/operation and save/live integration tests; web document, resize geometry, live editor convergence and label-edit preservation tests; realtime parser tests; revision API snapshot size tests; comparison tests; and a static wiring test proving read-only previews have no resize provider.
+
+### Verification results (agent)
+
+- Initial Git state: `main` at `c1d3569`, clean, tracking `origin/main` (`origin` = `git@github.com-personal:riffsmith/Parley.git`). No agent staged, committed, pushed, branched or changed remotes.
+- Focused tests: 8 files / 137 tests passed, including real-PostgreSQL `diagrams-save.integration.test.ts` (17), `live-editor.integration.test.ts` (4), and the web realtime/document/resize/comparison suites.
+- Full gate: `pnpm typecheck` passed; `pnpm lint` passed; `pnpm format:check` passed; `pnpm test` passed **40 files / 559 tests** on isolated `parley_test`; `pnpm build` passed (only the pre-existing >500 kB React Flow chunk notice); `git diff --check` passed.
+- **Review limit:** runtime subagent delegation was unavailable in this harness (spawn rejected the canvas/interaction and document/realtime contract reviewer role names; only `researcher-web` is exposed), so the orchestrator performed the read-only reviews directly. No independent QA subagent reviewed the integrated diff. `frontend-design` and `react-flow-skill` guidance was consulted; no Karpathy skill is installed.
+- **Not checked:** no browser was operated, automated or screenshotted. Browser acceptance remains pending for the owner.
+
+### Owner Firefox checklist
+
+Use a disposable diagram and the running local app (or `pnpm dev`). Expected result is described in each step; if a step differs, record the step number, expected versus actual behavior, and any browser console error.
+
+1. **Corner resize and visuals:** Select and hover device, shape and Text nodes. Expect subtle corner handles and the matching diagonal resize cursor at each corner. Zoom in and out and pan the canvas, then drag from bottom-right and top-left corners. Expect the opposite corner to stay fixed, the box to resize in diagram coordinates, the label to wrap or clip cleanly, and the icon/font size not to scale. Legacy nodes should start at the existing default size.
+2. **No interaction conflicts:** Drag from a node's left or right connection handle to another node and confirm connections still create and delete normally. Drag the node body and empty canvas to confirm node movement and panning still work. Open a revision preview and confirm nodes render their saved sizes with no resize handles. If the editor shows live editing unavailable, confirm resize handles are hidden.
+3. **Live convergence and reload:** In two signed-in browser profiles viewing the same diagram, resize a node in one profile and watch it update in the other without reload. Edit a label in the second profile around the same time, then confirm both the label and resize persist after live updates settle and after reloading both profiles.
+4. **History:** Save a revision before resizing, then resize the node. Compare the old revision with the current diagram and expect the changed node to report a Size change. Open the revision captured before the resize and confirm the node renders at its old size in the read-only preview. Reload and reopen the revision to confirm it still renders that size.
+
+### Git handoff (owner only)
+
+Agents made no Git changes. Review the working tree with read-only commands:
+
+```sh
+git status --short --branch -uall
+git diff --stat
+git log -3 --oneline
+```
+
+Stage only the intended session files with explicit paths:
+
+```sh
+git add \
+  packages/shared/src/index.ts \
+  apps/api/src/diagrams/operations.ts \
+  apps/api/src/diagrams/validation.ts \
+  apps/api/test/diagram-document.unit.test.ts \
+  apps/api/test/diagrams-save.integration.test.ts \
+  apps/api/test/live-editor.integration.test.ts \
+  apps/web/src/api/revisions.ts \
+  apps/web/src/api/revisions.test.ts \
+  apps/web/src/diagrams/ParleyCanvasNode.tsx \
+  apps/web/src/diagrams/document.ts \
+  apps/web/src/diagrams/document.test.ts \
+  apps/web/src/diagrams/liveEditor.test.ts \
+  apps/web/src/diagrams/nodeResize.ts \
+  apps/web/src/diagrams/nodeResizeContext.ts \
+  apps/web/src/diagrams/nodeResize.test.ts \
+  apps/web/src/diagrams/revisionComparison.ts \
+  apps/web/src/diagrams/revisionComparison.test.ts \
+  apps/web/src/diagrams/stencils.ts \
+  apps/web/src/pages/DiagramEditorPage.tsx \
+  apps/web/src/realtime/client.test.ts \
+  apps/web/src/realtime/messages.ts \
+  apps/web/src/realtime/model.ts \
+  apps/web/src/styles/index.css \
+  docs/architecture/api-contracts.md \
+  docs/architecture/diagram-document.md \
+  docs/architecture/frontend-architecture.md \
+  docs/architecture/realtime-protocol.md \
+  docs/decisions/diagram-persistence.md \
+  docs/implementation/task-breakdown.md \
+  docs/handover/development-handover.md \
+  docs/handover/latest-session-report.md \
+  docs/handover/project-status.md \
+  docs/handover/known-issues.md
+```
+
+Review the staged diff, then commit and push on the actual branch and remote:
+
+```sh
+git status --short --branch -uall
+git diff --cached --name-status
+git diff --cached --check
+git diff --cached
+git commit -m "Resize diagram nodes from their corners"
+git push origin main
+```
+
+If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes. The change requires no database migration.

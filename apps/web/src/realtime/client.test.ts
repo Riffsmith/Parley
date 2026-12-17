@@ -995,6 +995,66 @@ describe("protocol boundary and reducer helpers", () => {
     ).toBeNull();
     expect(document.nodes[0]?.label).toBe("Core router");
   });
+
+  test("parses and applies geometry patches while preserving unrelated fields", () => {
+    const raw = JSON.stringify({
+      type: "broadcast",
+      opId: "op-resize",
+      version: 3,
+      operation: {
+        opId: "op-resize",
+        kind: "node.patch",
+        payload: {
+          id: "node-core",
+          changes: {
+            position: { x: 80, y: -20 },
+            size: { width: 240, height: 96 },
+          },
+        },
+      },
+    });
+    const parsed = parseServerFrame(raw);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.message.type !== "broadcast") {
+      return;
+    }
+    const document = baseDocument(2);
+    const updated = applyConfirmedOperation(document, parsed.message.operation);
+    expect(updated?.nodes[0]).toEqual({
+      ...document.nodes[0],
+      position: { x: 80, y: -20 },
+      size: { width: 240, height: 96 },
+    });
+    expect(document.nodes[0]?.size).toBeUndefined();
+
+    expect(
+      applyConfirmedOperation(document, {
+        opId: "op-bad-size",
+        kind: "node.patch",
+        payload: {
+          id: "node-core",
+          changes: { size: { width: 10, height: 96 } },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      parseServerFrame(
+        JSON.stringify({
+          type: "broadcast",
+          opId: "op-bad-size",
+          version: 3,
+          operation: {
+            opId: "op-bad-size",
+            kind: "node.patch",
+            payload: {
+              id: "node-core",
+              changes: { size: { width: 10, height: 96 } },
+            },
+          },
+        }),
+      ).ok,
+    ).toBe(false);
+  });
 });
 
 describe("ephemeral presence", () => {

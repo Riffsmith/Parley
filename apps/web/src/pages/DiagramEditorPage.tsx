@@ -42,6 +42,8 @@ import { DiagramHistory } from "../diagrams/DiagramHistory.tsx";
 import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { DiagramRevisionPreview } from "../diagrams/DiagramRevisionPreview.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
+import { nodeResizeIntent, type NodeGeometry } from "../diagrams/nodeResize.ts";
+import { NodeResizeContext } from "../diagrams/nodeResizeContext.ts";
 import {
   createEdgeId,
   createNodeId,
@@ -103,6 +105,29 @@ function mergeDocumentIntoFlow(
       const previous = previousNodes.get(node.id);
       if (!previous) {
         return node;
+      }
+      if (previous.resizing) {
+        // Keep the local resize preview while a remote document update
+        // arrives; only the geometry is local, other fields stay current.
+        return {
+          ...node,
+          ...(previous.selected === undefined
+            ? {}
+            : { selected: previous.selected }),
+          position: previous.position,
+          ...(previous.width === undefined ? {} : { width: previous.width }),
+          ...(previous.height === undefined ? {} : { height: previous.height }),
+          ...(previous.measured === undefined
+            ? {}
+            : { measured: previous.measured }),
+          data: {
+            ...node.data,
+            ...(previous.data.size === undefined
+              ? {}
+              : { size: previous.data.size }),
+          },
+          resizing: true,
+        };
       }
       return {
         ...node,
@@ -364,6 +389,36 @@ export function DiagramEditorPage({
     (live?.recoveryUnconfirmedCount ?? 0) > 0 ||
     propertyDraftDirty;
 
+  const handleNodeResizeEnd = useCallback(
+    (nodeId: string, geometry: NodeGeometry) => {
+      const controller = controllerRef.current;
+      if (
+        !canEdit ||
+        previewRevision !== null ||
+        !liveDocument ||
+        !controller
+      ) {
+        return;
+      }
+      const node = liveDocument.nodes.find((item) => item.id === nodeId);
+      if (!node) {
+        return;
+      }
+      const intent = nodeResizeIntent(node, geometry);
+      if (intent) {
+        controller.enqueue(intent);
+      }
+    },
+    [canEdit, liveDocument, previewRevision],
+  );
+  const resizeContext = useMemo(
+    () => ({
+      canResize: canEdit && previewRevision === null,
+      onResizeEnd: handleNodeResizeEnd,
+    }),
+    [canEdit, handleNodeResizeEnd, previewRevision],
+  );
+
   useEffect(() => {
     if (!hasPendingWork) {
       return;
@@ -528,15 +583,44 @@ export function DiagramEditorPage({
       if (change.type === "position" && !canEdit) {
         return false;
       }
+      if (change.type === "dimensions" && change.setAttributes && !canEdit) {
+        return false;
+      }
       return true;
     });
     if (allowed.length === 0) {
       return;
     }
-    setFlowDraft((current) => ({
-      ...current,
-      nodes: applyNodeChanges(allowed, current.nodes),
-    }));
+    // Resize drags stay local: React Flow updates dimensions and position as
+    // preview changes here. The operation is committed once by onResizeEnd.
+    const resizedSizes = new Map<string, { width: number; height: number }>();
+    if (canEdit) {
+      for (const change of allowed) {
+        if (
+          change.type === "dimensions" &&
+          change.setAttributes &&
+          change.dimensions
+        ) {
+          resizedSizes.set(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+          });
+        }
+      }
+    }
+    setFlowDraft((current) => {
+      const nextNodes = applyNodeChanges(allowed, current.nodes);
+      if (resizedSizes.size === 0) {
+        return { ...current, nodes: nextNodes };
+      }
+      return {
+        ...current,
+        nodes: nextNodes.map((node) => {
+          const size = resizedSizes.get(node.id);
+          return size ? { ...node, data: { ...node.data, size } } : node;
+        }),
+      };
+    });
   }
 
   function handleEdgesChange(changes: EdgeChange<ParleyEdge>[]): void {
@@ -1078,39 +1162,41 @@ export function DiagramEditorPage({
             className="relative min-h-[480px] flex-1 overflow-hidden rounded-panel border border-border-subtle bg-surface-app focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             {liveDocument ? (
-              <ReactFlow<ParleyNode, ParleyEdge>
-                nodes={presentedNodes}
-                edges={presentedEdges}
-                onSelectionChange={handlePresenceSelection}
-                nodeTypes={nodeTypes}
-                onNodesChange={handleNodesChange}
-                onEdgesChange={handleEdgesChange}
-                onConnect={handleConnect}
-                onNodeDragStop={handleNodeDragStop}
-                onBeforeDelete={handleBeforeDelete}
-                onInit={setFlow}
-                className="parley-flow"
-                aria-label="Diagram canvas"
-                aria-describedby="diagram-canvas-help"
-                fitView
-                fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
-                minZoom={0.2}
-                maxZoom={2}
-                nodesDraggable={canEdit}
-                nodesConnectable={canEdit}
-                elementsSelectable
-                edgesReconnectable={false}
-                deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
-              >
-                <Background
-                  variant={BackgroundVariant.Dots}
-                  gap={20}
-                  size={1}
-                  color="var(--color-border-subtle)"
-                />
-                <Controls showInteractive={false} position="bottom-left" />
-                <PresenceCursors participants={peers} />
-              </ReactFlow>
+              <NodeResizeContext.Provider value={resizeContext}>
+                <ReactFlow<ParleyNode, ParleyEdge>
+                  nodes={presentedNodes}
+                  edges={presentedEdges}
+                  onSelectionChange={handlePresenceSelection}
+                  nodeTypes={nodeTypes}
+                  onNodesChange={handleNodesChange}
+                  onEdgesChange={handleEdgesChange}
+                  onConnect={handleConnect}
+                  onNodeDragStop={handleNodeDragStop}
+                  onBeforeDelete={handleBeforeDelete}
+                  onInit={setFlow}
+                  className="parley-flow"
+                  aria-label="Diagram canvas"
+                  aria-describedby="diagram-canvas-help"
+                  fitView
+                  fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
+                  minZoom={0.2}
+                  maxZoom={2}
+                  nodesDraggable={canEdit}
+                  nodesConnectable={canEdit}
+                  elementsSelectable
+                  edgesReconnectable={false}
+                  deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
+                >
+                  <Background
+                    variant={BackgroundVariant.Dots}
+                    gap={20}
+                    size={1}
+                    color="var(--color-border-subtle)"
+                  />
+                  <Controls showInteractive={false} position="bottom-left" />
+                  <PresenceCursors participants={peers} />
+                </ReactFlow>
+              </NodeResizeContext.Provider>
             ) : (
               <div
                 role="status"
@@ -1143,8 +1229,9 @@ export function DiagramEditorPage({
             id="diagram-canvas-help"
             className="mt-2 text-helper text-text-secondary"
           >
-            Drag to move. Drag from a node handle to connect. Select an element
-            and press Delete to remove it or F2 to edit its properties.
+            Drag to move or drag a node corner to resize. Drag from a node
+            handle to connect. Select an element and press Delete to remove it
+            or F2 to edit its properties.
           </p>
         </div>
         <div className="flex min-w-0 flex-col gap-3 lg:h-full lg:min-h-0">

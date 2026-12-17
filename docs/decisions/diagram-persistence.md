@@ -19,6 +19,8 @@ Date: 2026-12-15
 
 **Implementation notes (S3A).** The Day 1 write contract is one full-document replacement: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId` with `{document}`. The embedded `document.version` is the client's expected version, checked against the locked row in the same transaction that writes. The server commits row and document version `+ 1` together and returns the committed detail. This is the smallest contract that satisfies the accepted JSONB/version decision and avoids a second write path. S5 must reuse the same validation and locked-write service for element operations rather than persisting JSONB separately; operation receipts and element-level conflict rules remain S5 work. A stale version maps to `409 VERSION_CONFLICT` with no write.
 
+**Implementation notes (post-MVP resize).** Node corner resizing adds only the optional canonical `size: {width, height}` field inside the existing JSONB v1 document and extends `node.patch` with optional `size`/`position` geometry fields. Legacy documents without `size` remain valid and render at the shared default 160×56 box. No database migration or second write path is needed; the live socket operation and existing HTTP save validation stay authoritative.
+
 **Reconsider when.** Document sizes or write contention exceed prototype needs.
 
 **Related.** [Technical contract](../architecture/diagram-document.md).

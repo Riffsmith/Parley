@@ -429,6 +429,54 @@ describe("revision detail API", () => {
     );
   });
 
+  test("preserves a saved node size in a revision snapshot", async () => {
+    const sizedDocument: DiagramDocument = {
+      ...DOCUMENT,
+      nodes: [
+        { ...DOCUMENT.nodes[0]!, size: { width: 240, height: 96 } },
+        ...DOCUMENT.nodes.slice(1),
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ revision: { ...DETAIL, document: sizedDocument } }),
+      ),
+    );
+
+    const result = await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID);
+
+    expect(result).toEqual({
+      ok: true,
+      data: { revision: { ...DETAIL, document: sizedDocument } },
+    });
+  });
+
+  test("rejects a revision snapshot with an invalid node size", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          revision: {
+            ...DETAIL,
+            document: {
+              ...DOCUMENT,
+              nodes: [
+                {
+                  ...DOCUMENT.nodes[0]!,
+                  size: { width: 10, height: 96 },
+                },
+                ...DOCUMENT.nodes.slice(1),
+              ],
+            },
+          },
+        }),
+      ),
+    );
+
+    invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
+  });
+
   test("rejects a revision with a different revision id", async () => {
     vi.stubGlobal(
       "fetch",

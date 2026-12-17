@@ -80,8 +80,8 @@ export const stencils = {
   Stencil
 >;
 
-export const stencilNodeWidth = 160;
-export const stencilNodeMinHeight = 56;
+export const stencilNodeWidth = diagramLimits.nodeDefaultWidth;
+export const stencilNodeMinHeight = diagramLimits.nodeDefaultHeight;
 
 export function stencilPlacement(
   pane: { left: number; top: number; width: number; height: number },
