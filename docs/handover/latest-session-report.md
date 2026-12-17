@@ -1,8 +1,8 @@
-# S8A/S8B comments, S9A revisions, S9B history and S10A decision notes report
+# S8A/S8B comments, S9A revisions, S9B history, S10A decision notes and S10B Decisions panel report
 
 The S8/S9 owner acceptance is recorded in the [development handover](development-handover.md) and [task ledger](../implementation/task-breakdown.md): the owner completed the combined S8/S9 checks and confirmed the Escape, comparison-scroll and inspector-containment fixes, so S8A, S8B, S9A, S9B and the parent S8/S9 are ACCEPTED. The owner did not supply per-command terminal output for that run; the agent-reported final baseline remains 35 files / 461 tests. The S8/S9 checklists below are retained as historical reference, not pending work.
 
-This session implements S10A (decision-note backend) only. S10A is `IMPLEMENTED_AWAITING_USER_VERIFICATION`; parent S10 is IN_PROGRESS and S10B (Decisions inspector panel, revision navigation and connected review journey) is NOT_STARTED. No browser was operated, automated or screenshotted. No frontend code was added in S10A.
+The S10A session implemented the decision-note backend only. The current session implements S10B (Decisions inspector panel, revision navigation and the connected review journey); its report, owner checklist and Git handoff are in the [S10B section](#s10b-decisions-panel-and-linked-snapshots-this-session) below. S10A and S10B are `IMPLEMENTED_AWAITING_USER_VERIFICATION`; parent S10 is IN_PROGRESS. No browser was operated, automated or screenshotted in either session.
 
 ## What S8B implemented
 
@@ -286,6 +286,125 @@ git diff --cached --name-status
 git diff --cached --check
 git diff --cached
 git commit -m "Store diagram decisions and revision links"
+git push origin main
+```
+
+If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes.
+
+## S10B Decisions panel and linked snapshots (this session)
+
+S10B is ACCEPTED: the owner completed the full checklist with owner and member profiles on a disposable shared diagram, reported "Works as expected", and supplied a screenshot of the Decisions panel; the member-profile steps (refresh, read, open the linked snapshot, close with Escape, live graph/version unchanged) were explicitly confirmed. The parent S10 is ACCEPTED and Day 3 (S8–S10) is accepted. S10A is also ACCEPTED: its focused terminal suites passed on the owner host (2 files / 27 tests, recorded above), the development database was verified read-only in this session to already contain `diagram_decisions` with all six migrations applied (no pending development migration), and the S10B browser pass exercised both decision routes end-to-end with real creates and reads. No browser was operated, automated or screenshotted by any agent. No backend, shared-contract, migration, dependency, graph-write or socket change was made; `DiagramHistory.tsx` and `DiagramRevisionPreview.tsx` were not modified.
+
+### What S10B implemented
+
+- **`apps/web/src/api/decisions.ts`** — the same-origin client for the two S10A nested decision routes, built on `api/client.ts`. `listDecisions` GETs with `expectedStatus: 200` and preserves the exact server order (newest first, never sorted); `createDecision` POSTs `{title, explanation}` plus `revisionId` only when a non-empty link is chosen (the key is omitted otherwise, never sent as `null`/undefined) with `expectedStatus: 201`. Every response is narrowed from `unknown`: UUID ids, decision `diagramId` equal to the requested diagram (so one diagram's response can never enter another diagram's panel), trimmed-length bounds from `decisionLimits`, author `{id, displayName}`, revision `null | {id, name, sourceVersion}` with extra keys dropped, parseable `createdAt`. Create enforces echo checks (trimmed title/explanation; revision id matches the request or is null when none was requested), so a response can never clear or save the wrong draft.
+- **`apps/web/src/diagrams/decisions.ts`** — the pure state module: `decisionsScopeKey`, `createDecisionsRequestGuard` (generations with `invalidate`), the `DecisionsState`/`DecisionsAction` reducer mirroring `history.ts` (token-guarded list/revision/preview transitions, drafts locked while pending, `createSucceeded` bumping `listToken`, prepending only when the list is loaded and keeping it unloaded with `listLoading` otherwise, `createFailed` retaining all three drafts verbatim, `previewDismissed`, `cleared`), plus `decisionTitleError`/`decisionExplanationError` (shared limits), `upsertDecision` (prepend when absent, replace in place, never reorders) and the sanitized error mappings (`fieldErrors.revisionId` first for creates).
+- **`apps/web/src/diagrams/DiagramDecisions.tsx`** — the panel: header with `Refresh decisions` (re-reads both the decisions list and the selector list), the record form (title, explanation, counters, optional Linked revision `<select>` from the same diagram's S9A revision metadata fetched only while the tab is visible and once per scope, with Retry, leaving the form fully usable unlinked when that list fails), the server-ordered `Recorded decisions` list (title, plain-text explanation, author/time, linked rows with `Open snapshot` + revision name/source version, unlinked rows with `No revision link`), loading/empty/load-failure+Retry/refresh-failure states, and row-level preview loading/error states.
+- **`apps/web/src/pages/DiagramEditorPage.tsx`** — Decisions becomes the fourth inspector tab; the tab group gains `flex-wrap` (QA SF-1) and all four panels stay mounted with inactive ones `hidden`. The panel receives the shared `previewingRevisionId`/`onPreviewChange` preview wiring and `visible={inspectorTab === "decisions"}`.
+
+### Behavior highlights
+
+- **Linked snapshot navigation:** Open snapshot fetches the exact saved revision through the existing S9A `getRevision` route and calls the page's shared `onPreviewChange`, so the existing read-only `DiagramRevisionPreview` overlay (the single viewer) shows that snapshot — not the live graph, not a second viewer. Re-opening the open snapshot is a no-op; opening a different one closes the older overlay while loading (History's pattern). Closing returns focus to the Decisions heading; Escape/Close/containment/presence suppression are unchanged.
+- **Draft retention and rejected revisions:** a failed submit keeps title, explanation AND the selected revision verbatim, showing the server's `fieldErrors.revisionId` message inline — a rejected link is never silently saved as unlinked. Field errors appear only after typing (QA N-1); the submit button blocks invalid drafts regardless.
+- **Scope and isolation:** request generations + scope keys ignore stale responses; 401 clears all panel state and routes through `AuthContext.expireSession`; scope changes invalidate in-flight work. Decisions are HTTP-only (mount read + explicit Refresh + create responses; no polling or socket delivery) and never touch the live editor, graph version, operations, receipts, presence or recovery. Recording a decision is deliberately not blocked while local graph work is unconfirmed (a decision never reads or writes graph state, like Comments). `keepDeletionInInspector` keeps Backspace/Delete inside the form fields.
+
+### Independent QA (S10B)
+
+An independent non-browser QA subagent reviewed the integrated working-tree diff against the exit gate and reported **no blockers: 1 should-fix, 4 nits, 5 observations**. Dispositions: SF-1 (four-tab overflow risk in the fixed 15rem inspector column) fixed with `flex-wrap` and an explicit owner browser check below; N-1 (immediate red validation on the untouched composer) fixed — field errors show only after input; N-2 (older preview staying open while a new snapshot loads) fixed to match History; N-3 (refresh-failure Retry affordance) kept as-is, matching the accepted Comments pattern where the re-enabled Refresh button is the retry; N-4 (selector refetching on every visibility toggle) fixed with a loaded-guard (once per scope). O-1/O-2/O-3 are pre-existing shared patterns (History's pending ref, first-field-error mapping, unbounded `displayName` as in `api/revisions.ts`); O-4 (handover pending) was this close-out; O-5 is the recorded project-wide no-DOM-testing-library limitation (component wiring covered by static assertions + the owner browser pass). QA independently ran the focused decisions+history suites (3 files / 71 tests), the full web suite (23 files / 362 tests), web typecheck, eslint and prettier — all passing.
+
+### Skills applied (recorded per session instructions)
+
+`frontend-design` shaped the copy and restraint decisions: active-voice `Record decision` CTA, the empty state as an invitation to act, error text that states the fix, live counters, and reuse of the established inspector visual language instead of a new design. `react-flow-skill` + `references/accessibility.md` were consulted for the preview boundary: the read-only preview component is untouched, focus returns to the opener panel on close, and hidden panels stay out of the tab order. No Karpathy skill is installed in `.agents/skills/` (only `frontend-design` and `react-flow-skill`); noted and skipped.
+
+### Verification results (this harness)
+
+- Focused suites: `pnpm test apps/web/src/api/decisions.test.ts apps/web/src/diagrams/decisions.test.ts` → 2 files, 49 tests; with `apps/web/src/diagrams/history.test.ts` → 3 files, 71 tests.
+- Full regression: `pnpm test` → **39 files, 537 tests passed** (up from the 37-file / 488-test S10A baseline), including all realtime, live-editor, comments, revisions, decisions, save and real-PostgreSQL integration suites on the isolated `TEST_DATABASE_URL` (`parley_test`).
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build` and `git diff --check` all passed, re-run after the QA remediations. The web build's >500 kB chunk notice is the pre-existing React Flow bundle size.
+
+### Owner verification checklist (ordered)
+
+Prerequisites: PostgreSQL healthy (`pnpm db:up`), `TEST_DATABASE_URL` in root `.env` pointing at the disposable test database (`parley_test` on this machine), two browser profiles signed in as the workspace owner and a member (the Day 2 disposable shared workspace works; create one disposable diagram for this pass).
+
+1. **Verify the development migration (no action expected).** The S10B session verified read-only that `diagram_decisions` already exists in the development database. Confirm on your host:
+   ```sh
+   docker compose exec postgres psql -U parley -d parley -c "SELECT to_regclass('public.diagram_decisions') IS NOT NULL AS decisions_ready, to_regclass('public.diagram_revisions') IS NOT NULL AS revisions_ready;"
+   ```
+   Expect `t | t`. Only if it returns `f` for decisions, run `pnpm db:migrate` once and re-check.
+2. **Focused terminal checks.** Confirm `TEST_DATABASE_URL` points at the disposable test database, then:
+   ```sh
+   pnpm test apps/api/test/decisions-validation.unit.test.ts apps/api/test/decisions.integration.test.ts
+   ```
+   Expect 2 files / 27 tests (the S10A check you already ran; re-run only if the checkout changed). Then the S10B frontend suites:
+   ```sh
+   pnpm test apps/web/src/api/decisions.test.ts apps/web/src/diagrams/decisions.test.ts
+   ```
+   Expect 2 files / 49 tests.
+3. **Full gate.**
+   ```sh
+   pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && git diff --check
+   ```
+   Expect 39 files / 537 tests and no other failures. On any failure, record the command, exact output and the failing suite.
+4. **Open Decisions and its empty state (owner profile, disposable shared diagram).** Open the diagram editor and press the Decisions tab beside Properties/Comments/History. Expect a brief "Loading decisions…", then "No decisions recorded yet. Use the form above to record the first one." With the form untouched, no red field errors appear. The header "Version N · Updated …" line and live status must be unchanged by opening the panel.
+5. **Record an unlinked note (exit gate, part 1).** Type a title and explanation and press Record decision. While pending the button shows a spinner and is disabled (a second click must not duplicate). Expect the form to clear, `Recorded "<title>".` to appear, and the note at the top of the Recorded decisions list with author/time and "No revision link". The Version line must be unchanged.
+6. **Save a revision and record a linked note (exit gate, part 2).** In History, save a named revision (e.g. "Before rework"), make one visible live edit, then in Decisions choose that revision in Linked revision (optional) and record a second note. Expect its row to show the revision name with "Version N" and an Open snapshot action. Record the exact wording shown.
+7. **Rejected revision keeps the link (failed-submit draft retention).** With the API stopped (`pnpm dev:api` paused) or a request blocked in DevTools, record a third note with a revision selected. Expect an inline error ("Unable to reach the server…" for a network failure), the title, explanation AND the selected revision all still in the form, and no new row. Restore the API and submit again to succeed. Then, to see the documented field error, send a request with a tampered `revisionId` in DevTools (optional): expect exactly "Select a revision from this diagram." with the form still filled — never a silent unlinked save.
+8. **Member reads and opens the linked snapshot (exit gate, part 3).** In the member profile, open the same diagram, press Refresh decisions. Both notes appear with the owner's name and time. Press Open snapshot on the linked note: expect the read-only overlay (`Revision preview: <name>`, Read only badge, saved version/author/time) showing THAT saved snapshot — not the later live edit — with pan/zoom working and editing absent. Close it with Escape once (focus should return to the Decisions heading) and once with Close preview. The live graph, Version line and live status must be unchanged throughout, and any Properties/Comments drafts must survive.
+9. **Panels still work (regression).** In either profile, confirm Properties edits, a Comments thread and the History capture/preview/comparison still behave exactly as accepted after using Decisions; switch tabs with a typed Properties label and a Comments draft present and confirm both survive; confirm Backspace/Delete while typing in the Decisions form never deletes a selected canvas element.
+10. **Containment check (QA SF-1).** At a typical desktop width (~1280px), confirm all four inspector tabs (Properties, Comments, History, Decisions) are fully visible inside the right column — the group may wrap to a second row, but nothing may overflow the column or the viewport.
+
+**One screenshot request:** the Decisions panel showing both recorded notes — the linked one with its revision name/source version and Open snapshot action, and the unlinked one with "No revision link" (step 8's open preview overlay is welcome in the same or a second image if trivial, but only one screenshot is required).
+
+On any failure: record the step number, expected versus shown UI state, exact error text, browser console output, the failing request's status/payload from the network tab, and whether the diagram Version line changed unexpectedly. A visual fix stays `IMPLEMENTED_AWAITING_USER_VERIFICATION` until re-confirmed.
+
+### Owner acceptance (recorded)
+
+The owner completed the checklist above and reported **"Works as expected"** with a screenshot of the Decisions panel showing: the four inspector tabs wrapping fully inside the bounded right column (the SF-1 containment fix confirmed), the record form with counters and the optional linked-revision selector, and the `Recorded decisions` list with unlinked notes (e.g. "Move database / Visibility test", "Hallen") and a note linked to an older revision — "Before firewall change · Version 91" against a live diagram at Version 131 — with its `Open snapshot` action. When asked to confirm the scope, the owner explicitly answered that the full checklist passed, including the member-profile steps (refresh in the second profile, reading the decisions, opening the linked snapshot, closing it with Escape, live graph/version unchanged). The acceptance is based on the owner's report and screenshot; no agent operated a browser. S10B, S10A, the parent S10 and Day 3 (S8–S10) are therefore ACCEPTED. One cosmetic observation recorded for future polish (no fix requested): the `Open snapshot` label wraps to two lines beside a long revision reference inside the narrow bounded row.
+
+### Git handoff
+
+The session began with a clean working tree on `main` at `8dfbcbe` ("Store diagram decisions and revision links", the committed S10A slice), tracking `origin/main` at `git@github.com-personal:riffsmith/Parley.git`. No stash entries existed and nothing was uncommitted, so every changed path in this session is S10B work: five new files (`apps/web/src/api/decisions.ts`, `apps/web/src/api/decisions.test.ts`, `apps/web/src/diagrams/decisions.ts`, `apps/web/src/diagrams/decisions.test.ts`, `apps/web/src/diagrams/DiagramDecisions.tsx`) and one modified file (`apps/web/src/pages/DiagramEditorPage.tsx`) plus documentation. **No files are mixed with unrelated owner work.** Agents made no staging, commit, push, branch or worktree changes. Do not stage `.env`, ignored files, generated `dist/` output or credentials.
+
+Inspect first (read-only):
+
+```sh
+git status --short --branch -uall
+git diff --name-status
+git ls-files --others --exclude-standard
+git diff --cached --name-status
+git branch -vv
+git remote -v
+git log --oneline '@{upstream}..HEAD'
+git diff --check
+```
+
+Owner staging (explicit intended session paths only):
+
+```sh
+git add -- \
+  apps/web/src/api/decisions.ts \
+  apps/web/src/api/decisions.test.ts \
+  apps/web/src/diagrams/decisions.ts \
+  apps/web/src/diagrams/decisions.test.ts \
+  apps/web/src/diagrams/DiagramDecisions.tsx \
+  apps/web/src/pages/DiagramEditorPage.tsx \
+  docs/architecture/frontend-architecture.md \
+  docs/design/interaction-specifications.md \
+  docs/implementation/task-breakdown.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/latest-session-report.md \
+  docs/handover/project-status.md
+```
+
+Review staged diff and commit/push:
+
+```sh
+git status --short --branch -uall
+git diff --cached --name-status
+git diff --cached --check
+git diff --cached
+git commit -m "Record decisions and open linked revisions"
 git push origin main
 ```
 

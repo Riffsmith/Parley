@@ -37,6 +37,7 @@ import {
   presenceColor,
 } from "../diagrams/DiagramPresence.tsx";
 import { DiagramComments } from "../diagrams/DiagramComments.tsx";
+import { DiagramDecisions } from "../diagrams/DiagramDecisions.tsx";
 import { DiagramHistory } from "../diagrams/DiagramHistory.tsx";
 import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { DiagramRevisionPreview } from "../diagrams/DiagramRevisionPreview.tsx";
@@ -191,7 +192,7 @@ export function DiagramEditorPage({
   const [placementError, setPlacementError] = useState(false);
   const [propertyDraftDirty, setPropertyDraftDirty] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<
-    "properties" | "comments" | "history"
+    "properties" | "comments" | "history" | "decisions"
   >("properties");
   const [previewRevision, setPreviewRevision] =
     useState<DiagramRevisionDetail | null>(null);
@@ -1150,7 +1151,7 @@ export function DiagramEditorPage({
           <div
             role="group"
             aria-label="Inspector panels"
-            className="inline-flex max-w-full self-start rounded-control border border-border-subtle bg-surface-muted p-0.5"
+            className="inline-flex max-w-full flex-wrap self-start rounded-control border border-border-subtle bg-surface-muted p-0.5"
           >
             <button
               type="button"
@@ -1188,11 +1189,23 @@ export function DiagramEditorPage({
             >
               History
             </button>
+            <button
+              type="button"
+              aria-pressed={inspectorTab === "decisions"}
+              onClick={() => setInspectorTab("decisions")}
+              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
+                inspectorTab === "decisions"
+                  ? "bg-surface-panel text-text-primary"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              Decisions
+            </button>
           </div>
           {/* All inspector panels stay mounted so an uncommitted Properties
-              label draft survives peeking at Comments or History, and the
-              History list keeps its selection; inactive panels are removed
-              from display and tab order. */}
+              label draft survives peeking at Comments, History or Decisions,
+              and the History list keeps its selection; inactive panels are
+              removed from display and tab order. */}
           <div
             className={
               inspectorTab === "properties"
@@ -1244,6 +1257,23 @@ export function DiagramEditorPage({
                   pendingOperationCount={live?.pendingCount ?? 0}
                   recoveryUnconfirmedCount={live?.recoveryUnconfirmedCount ?? 0}
                   propertyDraftDirty={propertyDraftDirty}
+                  onPreviewChange={handlePreviewChange}
+                  onSessionExpired={auth.expireSession}
+                />
+              </div>
+              <div
+                className={
+                  inspectorTab === "decisions"
+                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                    : "hidden"
+                }
+              >
+                <DiagramDecisions
+                  workspaceId={workspaceId}
+                  diagramId={diagramId}
+                  userId={auth.user.id}
+                  visible={inspectorTab === "decisions"}
+                  previewingRevisionId={previewRevision?.id ?? null}
                   onPreviewChange={handlePreviewChange}
                   onSessionExpired={auth.expireSession}
                 />
