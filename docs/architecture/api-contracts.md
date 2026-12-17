@@ -1,6 +1,6 @@
 # api contracts
 
-Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Implemented in S8A: the diagram comment-thread routes below. Implemented in S9A: the diagram revision routes below. S9B adds no server revision routes: history, read-only preview and deterministic two-revision comparison are client features built only from the S9A list/detail responses (there is no server diff endpoint). Planned for later: `/decisions`. Finalize those route schemas in their owning session.
+Implemented in S1: `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session` and `POST /api/auth/logout`. Implemented in S2A: `GET/POST /api/workspaces`, `GET /api/workspaces/:id`, `GET/POST /api/workspaces/:id/members`, `GET/POST /api/workspaces/:id/diagrams`, `GET /api/workspaces/:workspaceId/diagrams/:diagramId` and `GET /api/diagrams/:id`. Implemented in S3A: `PUT /api/workspaces/:workspaceId/diagrams/:diagramId`. Implemented in S5B: the authenticated WebSocket endpoint `/ws` (not under `/api/`). Implemented in S8A: the diagram comment-thread routes below. Implemented in S9A: the diagram revision routes below. S9B adds no server revision routes: history, read-only preview and deterministic two-revision comparison are client features built only from the S9A list/detail responses (there is no server diff endpoint). Implemented in S10A: the diagram decision-note list/create routes below. S10B adds no server decision routes: the Decisions panel is client work over the S10A contract.
 
 ## Implemented S1 contracts
 
@@ -113,6 +113,29 @@ Errors, for every route above:
 - There is no rename, edit, delete, restore, branch or comparison route, and no realtime delivery; revision reads are HTTP-only. Creating a revision never changes the live document, its version or `updated_at`, never writes an operation receipt and never broadcasts to a joined diagram room.
 
 Overlap semantics (no expected-version guard): the approved revision contract has no client-supplied expected-version field, so a snapshot request captures whatever committed document/version pair is current when the diagram write lock is acquired. A graph edit that overlaps a snapshot request serializes before it (the snapshot includes the edit) or after it (the snapshot predates the edit); either way the stored document matches its recorded `sourceVersion` exactly, because both are read from the single locked row in one transaction.
+
+## Implemented S10A decision-note contract
+
+A decision note is a durable relational record scoped to one diagram. It records why a diagram changed, optionally linking an immutable revision of that same diagram. Notes are separate from diagram JSONB, operation receipts, revision snapshots and realtime delivery: creating a note only inserts a decision row, so the live document, its version, `updated_at`, receipts, revision snapshots and joined diagram rooms are untouched. Shared request/response types and `decisionLimits` live in `packages/shared/src/index.ts`; the API mirrors the limits locally with a drift-guard test.
+
+Shared response types (ISO-8601 UTC timestamps):
+
+- `DecisionAuthor = {id: string (UUID), displayName: string}` — the account that recorded the note; email is never included.
+- `DecisionRevisionReference = {id, name, sourceVersion: number}` — the optional linked revision reduced to what the list needs to show the reference and open the existing read-only revision view. The snapshot document is never embedded in a decision response.
+- `DiagramDecision = {id, diagramId, title, explanation, author: DecisionAuthor, revision: DecisionRevisionReference | null, createdAt}`. `revision: null` is a valid note without a link and is distinguishable from any linked note.
+
+Endpoints (all authenticated; the workspace/diagram pair is authorized exactly like the nested diagram routes):
+
+- `POST /api/workspaces/:workspaceId/diagrams/:diagramId/decisions` — JSON `{title: string, explanation: string, revisionId?: string | null}` → `201 {decision: DiagramDecision}`. `title` is trimmed to 1–120 characters and `explanation` to 1–2000 characters. `revisionId` may be omitted or `null` (no link) or the UUID of an existing revision of the same diagram. The author comes from the authenticated session and the timestamp from the database — no author or timestamp is accepted from the client. Creation runs inside the shared diagram write lock, so the optional revision check and the per-diagram bound are serialized with graph and revision writes. Errors: `400 VALIDATION_ERROR` with `fieldErrors` (`title`, `explanation`, `revisionId`, unsupported keys per key, `form` when the bound is exhausted); `404 NOT_FOUND "Diagram not found."`.
+- `GET /api/workspaces/:workspaceId/diagrams/:diagramId/decisions` → `200 {decisions: DiagramDecision[]}`. Ordered newest first (`created_at` descending, then decision id descending) so the most recent decision is first and the order is stable. There is no pagination; the documented bound caps a diagram at 200 decisions. List responses never carry revision documents.
+
+Errors, for both routes:
+
+- `401 UNAUTHENTICATED` without a live session; `403 FORBIDDEN_ORIGIN` / `400 INVALID_CONTENT_TYPE` on unsafe methods per the global rules; `400 INVALID_REQUEST` for malformed JSON; `400 VALIDATION_ERROR` with `fieldErrors.workspaceId`/`diagramId` (`"Enter a valid identifier."`) for malformed route UUIDs.
+- `404 NOT_FOUND "Diagram not found."` — identical for an outsider, a nonexistent diagram and a mismatched workspace/diagram pair, matching every other diagram route.
+- Unknown, malformed and foreign revision references are rejected identically with `400 VALIDATION_ERROR` and `fieldErrors.revisionId` (`"Select a revision from this diagram."`), so the response never reveals whether another diagram's revision exists. The same check runs under the diagram write lock and the database composite foreign key enforces the same-diagram relationship.
+- `400 VALIDATION_ERROR` with `fieldErrors.form` (`"This diagram has reached the maximum of 200 decisions."`) when the per-diagram bound is exhausted.
+- There is no detail, edit, delete, workflow, assignment, approval or voting route, no comments on notes, and no realtime decision delivery; decision reads are HTTP-only.
 
 ## Cross-cutting rules (S1)
 

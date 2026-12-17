@@ -318,6 +318,65 @@ export type DiagramRevisionResponse = {
   revision: DiagramRevisionDetail;
 };
 
+/**
+ * Browser-safe decision-note contract (S10A). A decision note is a durable
+ * record scoped to one diagram with a server-derived author and timestamp and
+ * an optional link to an immutable revision of that same diagram. Notes never
+ * write to the diagram document, its version or a revision snapshot. The API
+ * validates every request at runtime; these types describe the HTTP payloads
+ * for the web client.
+ */
+export const decisionLimits = {
+  titleMinLength: 1,
+  titleMaxLength: 120,
+  explanationMinLength: 1,
+  explanationMaxLength: 2000,
+  // Mirrors the comments/revisions per-diagram bound: one unpaginated list.
+  maxDecisionsPerDiagram: 200,
+} as const;
+
+/** The account that recorded a decision; email is never included. */
+export type DecisionAuthor = {
+  id: string;
+  displayName: string;
+};
+
+/**
+ * The optional linked revision, reduced to what a decision list needs to show
+ * the reference and open its existing read-only revision view. The snapshot
+ * document is never embedded in a decision response.
+ */
+export type DecisionRevisionReference = {
+  id: string;
+  name: string;
+  sourceVersion: number;
+};
+
+export type DiagramDecision = {
+  id: string;
+  diagramId: string;
+  title: string;
+  explanation: string;
+  author: DecisionAuthor;
+  revision: DecisionRevisionReference | null;
+  createdAt: string;
+};
+
+export type CreateDiagramDecisionRequest = {
+  title: string;
+  explanation: string;
+  /** Optional revision of the same diagram; omit or null for no link. */
+  revisionId?: string | null;
+};
+
+export type DiagramDecisionListResponse = {
+  decisions: DiagramDecision[];
+};
+
+export type DiagramDecisionResponse = {
+  decision: DiagramDecision;
+};
+
 type DiagramOperationPayloads = {
   "node.create": { node: DiagramNode };
   "node.move": { id: string; position: DiagramNode["position"] };

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { DiagramDocument, DiagramOperation } from "@parley/shared";
 import {
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -257,7 +258,58 @@ export const diagramRevisions = pgTable(
       "diagram_revisions_document_object_check",
       sql`jsonb_typeof(${table.document}) = 'object'`,
     ),
+    // Supports diagram_decisions' composite foreign key on (revision_id,
+    // diagram_id); id alone is already the primary key, diagram_id pairs with
+    // it so the referenced pair is unique and every revision belongs to
+    // exactly one diagram.
+    unique("diagram_revisions_id_diagram_id_unique").on(
+      table.id,
+      table.diagramId,
+    ),
     index("diagram_revisions_diagram_id_idx").on(table.diagramId),
+  ],
+);
+
+// Decision notes (S10A). Short-lived records attached to a diagram, separate
+// from threads, receipts and diagram JSONB. revision_id optionally links a
+// decision to a diagram_revisions snapshot; the composite foreign key on
+// (revision_id, diagram_id) guarantees the revision belongs to the same
+// diagram (with MATCH SIMPLE a NULL revision_id skips the check). The author
+// is restrict-deleted so a decision never outlives its author silently.
+export const diagramDecisions = pgTable(
+  "diagram_decisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    diagramId: uuid("diagram_id")
+      .notNull()
+      .references(() => diagrams.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    // Both fields are trimmed application-side; the checks mirror that rule
+    // and bound them per the shared decisionLimits contract.
+    title: text("title").notNull(),
+    explanation: text("explanation").notNull(),
+    revisionId: uuid("revision_id"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "diagram_decisions_title_check",
+      sql`length(btrim(${table.title})) between 1 and 120`,
+    ),
+    check(
+      "diagram_decisions_explanation_check",
+      sql`length(btrim(${table.explanation})) between 1 and 2000`,
+    ),
+    index("diagram_decisions_diagram_id_idx").on(table.diagramId),
+    foreignKey({
+      name: "diagram_decisions_revision_id_diagram_id_fk",
+      columns: [table.revisionId, table.diagramId],
+      foreignColumns: [diagramRevisions.id, diagramRevisions.diagramId],
+    }).onDelete("cascade"),
   ],
 );
 

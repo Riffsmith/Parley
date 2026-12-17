@@ -1,6 +1,8 @@
-# S8A/S8B comments, S9A revisions and S9B history report
+# S8A/S8B comments, S9A revisions, S9B history and S10A decision notes report
 
-Day 1 and Day 2 are accepted, including the S7B owner checks (1–15). S8A (node/edge comment-thread backend) is committed (`df36039`) and remains `IMPLEMENTED_AWAITING_USER_VERIFICATION` pending its owner-host steps. S8B (Comments panel in the editor) is implemented and uncommitted in the working tree and is `IMPLEMENTED_AWAITING_USER_VERIFICATION`; parent S8 is IN_PROGRESS. S9A (named diagram revision backend) and S9B (History panel, read-only revision preview and two-revision comparison) are implemented and uncommitted in the working tree and are `IMPLEMENTED_AWAITING_USER_VERIFICATION`; the parent S9 is IN_PROGRESS. No browser was operated, automated or screenshotted in any slice. Canvas behavior, realtime paths and the backend are unchanged by S8B, S9A and S9B. Decision notes (S10) were not started. The S8/S9A owner checks below are kept verbatim and remain pending; the S9B checklist is retained for reference, with the owner's post-fix confirmation recorded in the S9B section. Nothing was marked accepted.
+The S8/S9 owner acceptance is recorded in the [development handover](development-handover.md) and [task ledger](../implementation/task-breakdown.md): the owner completed the combined S8/S9 checks and confirmed the Escape, comparison-scroll and inspector-containment fixes, so S8A, S8B, S9A, S9B and the parent S8/S9 are ACCEPTED. The owner did not supply per-command terminal output for that run; the agent-reported final baseline remains 35 files / 461 tests. The S8/S9 checklists below are retained as historical reference, not pending work.
+
+This session implements S10A (decision-note backend) only. S10A is `IMPLEMENTED_AWAITING_USER_VERIFICATION`; parent S10 is IN_PROGRESS and S10B (Decisions inspector panel, revision navigation and connected review journey) is NOT_STARTED. No browser was operated, automated or screenshotted. No frontend code was added in S10A.
 
 ## What S8B implemented
 
@@ -196,13 +198,47 @@ Use a disposable diagram with at least two saved revisions and the development d
 
 On any failure: record the step number, expected versus shown state, exact error text, browser console output, failing request status/payload from the network tab, and whether the diagram Version line changed unexpectedly. A fix stays `IMPLEMENTED_AWAITING_USER_VERIFICATION` until re-confirmed. S8 and S9/S9A/S9B stay pending until their respective steps are reported; nothing was marked passed.
 
-## Git handoff
+## S10A decision-note backend (this session)
 
-The session began on `main` at `df36039` ("Store discussions on diagram elements" — the committed S8A slice), tracking `origin/main` at `git@github.com-personal:riffsmith/Parley.git`. **Uncommitted S8B and S9A work was already in the tree and is preserved untouched**: modified `apps/api/db/migrations/meta/_journal.json`, `apps/api/src/app.ts`, `apps/api/src/db/schema.ts`, `apps/api/test/test-database.ts`, `apps/web/src/pages/DiagramEditorPage.tsx`, `packages/shared/src/index.ts`, `docs/architecture/api-contracts.md`, `docs/architecture/backend-architecture.md`, `docs/architecture/database-model.md`, `docs/architecture/frontend-architecture.md`, `docs/design/interaction-specifications.md`, `docs/implementation/task-breakdown.md` and the four `docs/handover/*.md` files; untracked S8B files `apps/web/src/api/comments.ts`, `apps/web/src/api/comments.test.ts`, `apps/web/src/diagrams/comments.ts`, `apps/web/src/diagrams/comments.test.ts`, `apps/web/src/diagrams/DiagramComments.tsx`; and untracked S9A migration/backend/test files `apps/api/db/migrations/0004_long_stature.sql`, `apps/api/db/migrations/meta/0004_snapshot.json`, `apps/api/src/revisions/*` (4 files), `apps/api/test/revisions-validation.unit.test.ts`, `apps/api/test/revisions.integration.test.ts`. S9B added 10 new untracked web files (`apps/web/src/api/revisions.ts`, `revisions.test.ts`; `apps/web/src/diagrams/DiagramHistory.tsx`, `DiagramRevisionPreview.tsx`, `history.ts`, `history.test.ts`, `revisionComparison.ts`, `revisionComparison.test.ts`, `revisionPresentation.ts`, `revisionPresentation.test.ts`) and documented/integrated them in already-modified files plus `docs/design/information-architecture.md`. Agents made no staging, commit, push, branch or worktree changes.
+S10A is `IMPLEMENTED_AWAITING_USER_VERIFICATION`; parent S10 is IN_PROGRESS and S10B (Decisions inspector panel, revision navigation and connected review journey) is NOT_STARTED. S8A, S8B, S9A, S9B and the parent S8/S9 are ACCEPTED on the owner's report of the combined checks. No browser was operated, automated or screenshotted; S10A added no frontend code.
 
-**Mixed files — flag for the owner.** Most modified tracked files are mixed across slices: `apps/web/src/pages/DiagramEditorPage.tsx` carries S8B Comments, S9B History/preview and earlier live-editor code; `docs/architecture/frontend-architecture.md`, `docs/design/interaction-specifications.md`, `docs/implementation/task-breakdown.md`, all four `docs/handover/*.md` files and `docs/architecture/api-contracts.md` carry S8B and/or S9A and S9B documentation edits; the remaining API/shared files are S9A. `docs/design/information-architecture.md` is an S9B-only tracked doc edit. Staging the mixed files whole stages the combined slices' edits in those files; splitting them requires owner hunk selection.
+### What S10A implemented
 
-**Owner only.** Inspect first; expect exactly the intended paths and an empty staged listing. If staging has changed since this handoff, inspect `git diff --cached -- PATH`.
+- **Shared contract:** `packages/shared/src/index.ts` adds `decisionLimits` (`titleMinLength: 1`, `titleMaxLength: 120`, `explanationMinLength: 1`, `explanationMaxLength: 2000`, `maxDecisionsPerDiagram: 200`), `DecisionAuthor`, `DecisionRevisionReference`, `DiagramDecision`, `CreateDiagramDecisionRequest`, `DiagramDecisionListResponse` and `DiagramDecisionResponse`.
+- **Schema and migration:** `apps/api/src/db/schema.ts` adds `diagramDecisions` (camelCase `id, diagramId, createdBy, title, explanation, revisionId, createdAt`) and a unique constraint `diagram_revisions_id_diagram_id_unique` on `diagramRevisions(id, diagram_id)`. Generated migration `apps/api/db/migrations/0005_even_jazinda.sql` (with `meta/0005_snapshot.json` and `meta/_journal.json`) adds `diagram_decisions` with diagram FK cascade, restrictive author FK, trimmed 1–120 title and 1–2000 explanation checks, optional `revision_id`, a diagram list index, and composite FK `diagram_decisions_revision_id_diagram_id_fk` on `(revision_id, diagram_id)` referencing `diagram_revisions(id, diagram_id)` on delete cascade. PostgreSQL requires the referenced unique constraint first, so the migration intentionally emits that constraint before the composite FK. `MATCH SIMPLE` means a null `revision_id` skips the check. `apps/api/test/test-database.ts` truncates `diagram_decisions` between isolated tests.
+- **Validation/errors/service/routes:** `apps/api/src/decisions/{errors,validation,service,routes}.ts` adds `DecisionRevisionNotFoundError`, `DecisionLimitError`, a null-prototype validation map mirroring shared `decisionLimits` (drift guard test), `listDiagramDecisions`, `createDiagramDecision` and `registerDecisionRoutes`; `apps/api/src/app.ts` registers the module. Both routes are authenticated, same-origin/JSON enforced by the global guard, and nested under `/api/workspaces/:workspaceId/diagrams/:diagramId/decisions`:
+  - `GET` → `200 {decisions: DiagramDecision[]}`, authorized via `findDiagramAccess`, ordered newest first (`created_at` descending, id descending tiebreak), returning only `{id, diagramId, title, explanation, author: {id, displayName}, revision: {id, name, sourceVersion} | null, createdAt}`; no snapshot document is ever selected or embedded.
+  - `POST` with `{title, explanation, revisionId?}` → `201 {decision: DiagramDecision}`. Title/explanation are trimmed to 1–120 / 1–2000. `revisionId` omitted or `null` yields `revision: null`; otherwise it must be a UUID of an existing revision of that same diagram. Malformed, unknown and foreign revision ids all return the identical non-disclosing `400 VALIDATION_ERROR` with `fieldErrors.revisionId = "Select a revision from this diagram."`. Creation runs inside `withLockedDiagram`, validates the revision metadata under the lock, counts the 200-per-diagram bound, derives author from the session and timestamp from the database, and inserts only the decision row.
+- **Access and non-disclosure:** outsider, nonexistent diagram and mismatched workspace/diagram all receive the identical `404 NOT_FOUND "Diagram not found."` on list and create (including an outsider naming a real revision id). Malformed route UUIDs return `400 VALIDATION_ERROR` with `fieldErrors.workspaceId`/`diagramId = "Enter a valid identifier."`. Unsupported body keys (including author/timestamp/document and `__proto__`) are rejected; non-object bodies get `fieldErrors.form`. Exhausting the bound returns `400 VALIDATION_ERROR` with `fieldErrors.form = "This diagram has reached the maximum of 200 decisions."`.
+- **Invariants/scope:** creating a decision row does not update the live diagram document, version, `updated_at`, revision rows/snapshots, operation receipts or socket rooms (no broadcast). There is no detail, update, delete, workflow, assignment, approval/voting, note-comment or realtime decision route. No frontend change was made.
+- **Docs:** updated `docs/architecture/api-contracts.md`, `docs/architecture/database-model.md` and `docs/architecture/backend-architecture.md`; recorded S8/S9 ACCEPTED and S10A status in `docs/implementation/task-breakdown.md` and all four handover files.
+
+### Independent QA and verification
+
+- Independent non-browser QA reviewed the actual working-tree diff against the S10A requirements and reported **no blockers**. Its single nit suggested tightening a misleading service comment about the composite FK cascade; that comment was corrected. No file or Git mutations were made by the reviewer.
+- Focused suites on isolated `TEST_DATABASE_URL` (`parley_test`): `pnpm test apps/api/test/decisions-validation.unit.test.ts apps/api/test/decisions.integration.test.ts` → **2 files, 27 tests passed** (13 unit + 14 real-PostgreSQL integration). Coverage includes create/list with and without revision links, author/timestamp server derivation and no email, owner/member access, outsider/missing/mismatched 404 identity, unknown/foreign/malformed revision rejection with identical errors, invalid payloads/unsupported keys, newest-first ordering including a same-timestamp id tiebreak, 200-decision bound, persistence after fresh app restart, DB invariance for diagram/version/`updated_at`/revision snapshot/receipts, socket no-broadcast check with control operation, absent mutation routes and global 401/403/content-type/JSON rules.
+- Full regression on isolated PostgreSQL: `pnpm test` → **37 files, 488 tests passed**.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build` and `git diff --check` passed after the final comment-only change.
+- Migration applied cleanly from a completely empty disposable database (`parley_test_s10a_migration_check_test`, created and dropped separately): 6 migrations applied, `diagram_decisions` and expected constraints/uniques present, both unlinked and linked decision inserts succeeded. The development `parley` database was not touched by agents.
+
+### Owner-host steps
+
+1. Apply the new migration once to the development database (the test harness already applies migrations to the isolated test database):
+   ```sh
+   pnpm db:migrate
+   ```
+2. Focused owner-terminal verification command (confirm `TEST_DATABASE_URL` points at the disposable test database; expect 2 files / 27 tests):
+   ```sh
+   pnpm test apps/api/test/decisions-validation.unit.test.ts apps/api/test/decisions.integration.test.ts
+   ```
+   If any test fails, record the failing test name, assertion and database name shown in the run header. Full regression/static gate is `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && git diff --check`.
+3. **Owner-host focused run reported:** at 15:28:21 the owner ran the command above and supplied the output: `apps/api/test/decisions.integration.test.ts (14 tests) 2069ms` (including the no-broadcast test at 450ms), `apps/api/test/decisions-validation.unit.test.ts (13 tests) 7ms`, **Test Files 2 passed (2)**, **Tests 27 passed (27)**, duration 2.96s (transform 174ms, setup 0ms, import 668ms, tests 2.08s, environment 0ms). No failures occurred. The development-database migration run and explicit S10A acceptance have not been reported; S10A remains `IMPLEMENTED_AWAITING_USER_VERIFICATION`.
+
+### Git handoff
+
+The session began with a clean working tree on `main` at `2fce808` ("Discuss diagram elements and save, preview and compare revisions"), tracking `origin/main` at `git@github.com-personal:riffsmith/Parley.git`. S8/S9 work was already committed; no uncommitted owner work was present. All current working-tree changes are this session's S10A backend/shared/tests and documentation updates. **No files are mixed with unrelated owner work.** New files include the migration SQL/snapshot and the four decisions modules plus two test files; `meta/_journal.json` is modified session metadata. Agents made no staging, commit, push, branch or worktree changes. Do not stage `.env`, ignored files, generated `dist/` output or credentials.
+
+Inspect first (read-only):
 
 ```sh
 git status --short --branch -uall
@@ -215,63 +251,42 @@ git log --oneline '@{upstream}..HEAD'
 git diff --check
 ```
 
-Option A — one combined S8B+S9A+S9B commit (recommended, matches the mixed tracked files and includes the tracked migration metadata: `0004_long_stature.sql`, `meta/0004_snapshot.json` and `meta/_journal.json`):
+Owner staging (explicit intended session paths only; includes migration metadata, tests and docs):
 
 ```sh
 git add -- \
-  apps/api/db/migrations/0004_long_stature.sql \
-  apps/api/db/migrations/meta/0004_snapshot.json \
+  apps/api/db/migrations/0005_even_jazinda.sql \
+  apps/api/db/migrations/meta/0005_snapshot.json \
   apps/api/db/migrations/meta/_journal.json \
   apps/api/src/app.ts \
   apps/api/src/db/schema.ts \
-  apps/api/src/revisions/errors.ts \
-  apps/api/src/revisions/routes.ts \
-  apps/api/src/revisions/service.ts \
-  apps/api/src/revisions/validation.ts \
-  apps/api/test/revisions-validation.unit.test.ts \
-  apps/api/test/revisions.integration.test.ts \
+  apps/api/src/decisions/errors.ts \
+  apps/api/src/decisions/routes.ts \
+  apps/api/src/decisions/service.ts \
+  apps/api/src/decisions/validation.ts \
+  apps/api/test/decisions-validation.unit.test.ts \
+  apps/api/test/decisions.integration.test.ts \
   apps/api/test/test-database.ts \
-  apps/web/src/api/comments.ts \
-  apps/web/src/api/comments.test.ts \
-  apps/web/src/api/revisions.ts \
-  apps/web/src/api/revisions.test.ts \
-  apps/web/src/diagrams/DiagramComments.tsx \
-  apps/web/src/diagrams/DiagramHistory.tsx \
-  apps/web/src/diagrams/DiagramRevisionPreview.tsx \
-  apps/web/src/diagrams/comments.ts \
-  apps/web/src/diagrams/comments.test.ts \
-  apps/web/src/diagrams/history.ts \
-  apps/web/src/diagrams/history.test.ts \
-  apps/web/src/diagrams/revisionComparison.ts \
-  apps/web/src/diagrams/revisionComparison.test.ts \
-  apps/web/src/diagrams/revisionPresentation.ts \
-  apps/web/src/diagrams/revisionPresentation.test.ts \
-  apps/web/src/pages/DiagramEditorPage.tsx \
   packages/shared/src/index.ts \
   docs/architecture/api-contracts.md \
   docs/architecture/backend-architecture.md \
   docs/architecture/database-model.md \
-  docs/architecture/frontend-architecture.md \
-  docs/design/information-architecture.md \
-  docs/design/interaction-specifications.md \
   docs/implementation/task-breakdown.md \
   docs/handover/development-handover.md \
   docs/handover/known-issues.md \
   docs/handover/latest-session-report.md \
   docs/handover/project-status.md
-git commit -m "Discuss diagram elements and save, preview and compare revisions"
 ```
 
-Option B — separate commits if the owner prefers to split by hunk selection in the mixed files. The S8B-only untracked files are the five comments web files; the S9A-only paths are the migration/backend/shared/test files plus `docs/architecture/backend-architecture.md`, `docs/architecture/database-model.md`; S9B-only tracked/untracked files are the ten revision/history/preview/comparison web files and `docs/design/information-architecture.md`. Split `DiagramEditorPage.tsx` and the mixed docs manually; for a single S9B commit when S8B/S9A are already committed, the message example is "View and compare saved diagram revisions".
-
-Review the staged diff and whitespace before each commit, then push:
+Review staged diff and commit/push:
 
 ```sh
 git status --short --branch -uall
 git diff --cached --name-status
 git diff --cached --check
 git diff --cached
+git commit -m "Store diagram decisions and revision links"
 git push origin main
 ```
 
-Never stage `.env`, ignored files, generated `dist/` output, credentials or unrelated owner changes. If anything else uncommitted appears that is neither S8B/S9A nor S9B work listed here, leave it unstaged and record it.
+If any unexpected path appears in `git status`, leave it unstaged and inspect it before committing; never stage `.env`, ignored/generated output or unrelated changes.
