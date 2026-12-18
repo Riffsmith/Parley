@@ -21,6 +21,10 @@ const pageSource = readFileSync(
   new URL("../pages/DiagramEditorPage.tsx", import.meta.url),
   "utf8",
 );
+const editorStyles = readFileSync(
+  new URL("../styles/index.css", import.meta.url),
+  "utf8",
+);
 
 function renderPicker(
   open: boolean,
@@ -42,6 +46,20 @@ function renderPicker(
 }
 
 describe("picker catalogue and disclosure", () => {
+  test("opts the open picker into an opacity-only entrance for no-preference", () => {
+    expect(renderPicker(false)).not.toContain("parley-stencil-picker");
+    expect(renderPicker(true)).toMatch(
+      /aria-label="Elements" class="parley-stencil-picker absolute top-full left-0/,
+    );
+    expect(editorStyles.match(/\.parley-stencil-picker\b/g)).toHaveLength(1);
+    expect(editorStyles).toMatch(
+      /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.parley-stencil-picker\s*\{\s*animation: parley-stencil-picker-enter 120ms ease-out;\s*\}\s*@keyframes parley-stencil-picker-enter\s*\{\s*from\s*\{\s*opacity: 0\.94;\s*\}\s*to\s*\{\s*opacity: 1;\s*\}\s*\}\s*\}/,
+    );
+    expect(pickerSource).not.toMatch(
+      /onAnimation\w*|onTransition\w*|requestAnimationFrame|setTimeout/,
+    );
+  });
+
   test("shows one trigger and omits stencil buttons when closed", () => {
     const markup = renderPicker(false);
     expect(markup.match(/<button/g)).toHaveLength(1);
@@ -168,7 +186,16 @@ describe("picker interaction policy", () => {
     expect(pickerSource).toMatch(
       /return \(\s*<div\s+ref=\{rootRef\}\s+className="nokey"/,
     );
+    expect(pickerSource).toMatch(
+      /ref=\{triggerRef\}[\s\S]*?aria-controls=\{id\}[\s\S]*?<\/button>\s*<div id=\{id\} hidden=\{!open\}>\s*\{open \? \(\s*<div\s+ref=\{panelRef\}/,
+    );
     expect(pickerSource).toContain("rootRef.current?.contains(target)");
+    expect(pickerSource).toContain(
+      'document.addEventListener("pointerdown", onOutsidePointerDown, true)',
+    );
+    expect(pickerSource).toMatch(
+      /ref=\{listRef\}\s+className="[^"]*overflow-y-auto/,
+    );
     expect(paletteOutsidePointer(true, false)).toBe("keep-open");
   });
 

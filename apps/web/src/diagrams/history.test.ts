@@ -427,6 +427,8 @@ describe("historyReducer capture state", () => {
       type: "createStarted",
       scopeKey: SCOPE,
     });
+    expect(retried.createPending).toBe(true);
+    expect(retried.nameDraft).toBe("  Before  ");
     expect(retried.createError).toBeNull();
     const created = makeRevision({
       name: "Before",
@@ -551,6 +553,52 @@ describe("historyReducer capture state", () => {
       older.id,
       created.id,
     ]);
+  });
+});
+
+describe("History save feedback wiring", () => {
+  const source = readFileSync(
+    new URL("DiagramHistory.tsx", import.meta.url),
+    "utf8",
+  );
+
+  it("reserves both label widths in the same submit button and announces pending", () => {
+    const submit = source.match(
+      /<button\s+type="submit"[\s\S]*?<\/button>/,
+    )?.[0];
+    expect(submit).toContain("disabled={!canSaveRevision}");
+    expect(submit).toContain('className="grid whitespace-nowrap"');
+    expect(submit).toMatch(
+      /col-start-1 row-start-1\$\{state.createPending \? " invisible" : ""\}[\s\S]*?Save revision/,
+    );
+    expect(submit).toMatch(
+      /col-start-1 row-start-1\$\{state.createPending \? "" : " invisible"\}[\s\S]*?Saving…/,
+    );
+    expect(submit).not.toContain("Spinner");
+    expect(source).toMatch(
+      /<p role="status" className="sr-only">\s*\{state.createPending \? "Saving revision…" : ""\}/,
+    );
+  });
+
+  it("guards the POST synchronously and displays only scoped server outcomes", () => {
+    const submit = source.slice(
+      source.indexOf("function submitRevision"),
+      source.indexOf("function changeCompareSelection"),
+    );
+    expect(source).toMatch(/<form onSubmit=\{submitRevision\} noValidate>/);
+    expect(submit).toMatch(
+      /if \(!canSaveRevision \|\| createPendingRef.current\) \{\s*return;\s*\}\s*createPendingRef.current = true;[\s\S]*?type: "createStarted"[\s\S]*?void createRevision\(/,
+    );
+    expect(submit.match(/createRevision\(/g)).toHaveLength(1);
+    expect(submit).toMatch(
+      /!mountedRef.current \|\|\s*scopeRef.current !== scopeKey \|\|\s*!createGuardRef.current.isCurrent\(token\)[\s\S]*?type: "createSucceeded",\s*scopeKey,\s*revision: result.data.revision/,
+    );
+    expect(source).toContain("value={state.nameDraft}");
+    expect(source).toMatch(
+      /id="revision-name-error"\s+role="alert"[\s\S]*?\{state.createError\}/,
+    );
+    expect(source).toContain('Saved "{state.createdNotice.name}" at version');
+    expect(source).toContain("{state.createdNotice.sourceVersion}");
   });
 });
 

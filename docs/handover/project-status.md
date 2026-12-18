@@ -1,5 +1,7 @@
 # Project status
 
+The last planned canvas-first polish slice is `IMPLEMENTED_AWAITING_USER_VERIFICATION`. It adds an opt-in picker fade and request-driven pending feedback on History’s Save revision button. Firefox interaction and performance await the owner’s [combined pass](latest-session-report.md#owner-firefox-checklist).
+
 Post-MVP Add element picker is `IMPLEMENTED_AWAITING_USER_VERIFICATION`. It replaces the inline disclosures with one grouped overlay and the existing live insertion path. The [latest report](latest-session-report.md) records the gate and owner Firefox checklist. The earlier stencil and Workspaces acceptance status stays pending.
 
 Post-MVP editor document bar, contextual Delete and Canvas help are `ACCEPTED`. Textual live/save status, Retry, Resync and the unconfirmed-work banner remain visible outside the disclosures. The accepted right Inspector stays `ACCEPTED`. The workspace navigation and earlier stencil slices retain their pending owner verification. See the [latest session report](latest-session-report.md).

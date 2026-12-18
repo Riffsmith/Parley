@@ -604,8 +604,19 @@ export function DiagramHistory({
               disabled={!canSaveRevision}
               className="parley-button parley-button--primary parley-button--auto h-8 px-3 text-helper"
             >
-              {state.createPending ? <Spinner /> : null}
-              <span>Save revision</span>
+              {/* Both labels size the same grid cell. */}
+              <span className="grid whitespace-nowrap">
+                <span
+                  className={`col-start-1 row-start-1${state.createPending ? " invisible" : ""}`}
+                >
+                  Save revision
+                </span>
+                <span
+                  className={`col-start-1 row-start-1${state.createPending ? "" : " invisible"}`}
+                >
+                  Saving…
+                </span>
+              </span>
             </button>
           </div>
           {blockedMessage !== null ? (
@@ -617,15 +628,9 @@ export function DiagramHistory({
               {blockedMessage}
             </p>
           ) : null}
-          {state.createPending ? (
-            <p
-              role="status"
-              aria-live="polite"
-              className="mt-1 text-helper text-text-secondary"
-            >
-              Saving revision…
-            </p>
-          ) : null}
+          <p role="status" className="sr-only">
+            {state.createPending ? "Saving revision…" : ""}
+          </p>
           {state.createError !== null ? (
             <p
               id="revision-name-error"

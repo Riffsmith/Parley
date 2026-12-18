@@ -350,6 +350,22 @@
   filter: drop-shadow(0 0 2px var(--color-accent));
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .parley-stencil-picker {
+    animation: parley-stencil-picker-enter 120ms ease-out;
+  }
+
+  @keyframes parley-stencil-picker-enter {
+    from {
+      opacity: 0.94;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

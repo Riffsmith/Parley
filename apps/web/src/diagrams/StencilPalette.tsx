@@ -172,7 +172,7 @@ export function StencilPalette({
             ref={panelRef}
             role="group"
             aria-label="Elements"
-            className="absolute top-full left-0 z-20 mt-1 flex max-h-[min(12rem,45dvh)] w-[min(17rem,100%)] flex-col overflow-hidden rounded-panel border border-border-subtle bg-surface-panel text-text-primary shadow-floating"
+            className="parley-stencil-picker absolute top-full left-0 z-20 mt-1 flex max-h-[min(12rem,45dvh)] w-[min(17rem,100%)] flex-col overflow-hidden rounded-panel border border-border-subtle bg-surface-panel text-text-primary shadow-floating"
           >
             <div
               ref={listRef}

@@ -1,5 +1,7 @@
 # Known issues
 
+- The final planned canvas-first polish slice awaits owner Firefox verification of normal/reduced motion, rapid reopen and focus, immediate stencil activation, revision POST pending/duplicate/failure/retry behavior, two-profile graph isolation and the motion-on/off Performance comparison. See the [combined checklist](latest-session-report.md#owner-firefox-checklist).
+
 - The Add element picker is `IMPLEMENTED_AWAITING_USER_VERIFICATION`. Firefox geometry, held-key behavior, focus return, narrow scrolling and two-profile behavior await the owner’s [picker checklist](latest-session-report.md#owner-firefox-checklist). The owner confirmed keyboard insertion and later confirmed the mouse fix with a desktop screenshot of the open picker. The old inline-disclosure and Shift+Tab checks are superseded.
 
 - The editor document bar, contextual Delete and Canvas help are `ACCEPTED` on the owner’s “Works fine” report and two desktop screenshots. Narrow-width, keyboard, version and two-profile recovery checks were not individually reported. Earlier stencil and workspace navigation changes are committed in `23764b4` and their owner checks remain pending. See the [acceptance evidence](latest-session-report.md#owner-acceptance).

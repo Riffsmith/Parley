@@ -4,6 +4,8 @@ S1 database foundation and authentication are ACCEPTED. S2A (workspace, membersh
 
 ## Post-MVP Add element picker
 
+The picker and Firefox mouse fix are committed in `9aa63e2`. The final planned canvas-first polish slice adds the picker entrance and History save feedback. Status is `IMPLEMENTED_AWAITING_USER_VERIFICATION`. See the [combined Firefox pass, gate and Git handoff](latest-session-report.md).
+
 Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. A compact overlay anchored to the lone Add element trigger replaces the inline group disclosures. The picker lists Network, Services & data, Shapes & text and UML, including all twelve existing stencil identities. It scrolls internally, restores the last used insertion button during an editor visit, and supports ordinary Tab, Enter and Space. Escape returns to Add element and Return to canvas focuses the canvas wrapper. A bare-canvas dismissing gesture is consumed. The picker explains readiness, lock, node limit and failed placement. The editor continues to enqueue one create intent through the live controller for each eligible activation. The accepted document bar and Inspector retain their acceptance. The inline disclosure checks are superseded and the earlier stencil identity/persistence and Workspaces checks stay pending. See the [test evidence, Firefox checklist and Git handoff](latest-session-report.md).
 
 ## Post-MVP editor document bar and canvas controls
