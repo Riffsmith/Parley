@@ -2,9 +2,11 @@ import { createElement, type ComponentType } from "react";
 import {
   Braces,
   Component,
+  Cpu,
   Database,
   Diamond,
   Laptop,
+  ListOrdered,
   Network,
   Router,
   Server,
@@ -97,6 +99,18 @@ export const stencils = {
     type: "api-service",
     defaultLabel: "API service",
     icon: Braces,
+  },
+  queue: {
+    name: "Queue",
+    type: "queue",
+    defaultLabel: "Queue",
+    icon: ListOrdered,
+  },
+  worker: {
+    name: "Worker",
+    type: "worker",
+    defaultLabel: "Worker",
+    icon: Cpu,
   },
   component: {
     name: "Component",

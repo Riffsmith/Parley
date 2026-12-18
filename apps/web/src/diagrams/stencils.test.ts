@@ -22,6 +22,8 @@ describe("stencil creation", () => {
     ["server", "server", "Server", undefined],
     ["database", "database", "Database", undefined],
     ["api-service", "api-service", "API service", undefined],
+    ["queue", "queue", "Queue", undefined],
+    ["worker", "worker", "Worker", undefined],
     ["component", "component", "Component", undefined],
     ["rectangle", "shape", "", "rectangle"],
     ["ellipse", "shape", "", "ellipse"],
@@ -82,11 +84,17 @@ describe("stencil creation", () => {
     expect(stencils.client.name).toBe("Client");
     expect(stencils["load-balancer"].name).toBe("Load balancer");
     expect(stencils.component.name).toBe("Component");
+    expect(stencils.queue.name).toBe("Queue");
+    expect(stencils.worker.name).toBe("Worker");
     expect(stencils.client.type).toBe("client");
     expect(stencils["load-balancer"].type).toBe("load-balancer");
     expect(stencils.component.type).toBe("component");
+    expect(stencils.queue.type).toBe("queue");
+    expect(stencils.worker.type).toBe("worker");
     // The UML Component badge must not reuse the Server glyph.
     expect(stencils.component.icon).not.toBe(stencils.server.icon);
+    expect(stencils.queue.icon).not.toBe(stencils["api-service"].icon);
+    expect(stencils.worker.icon).not.toBe(stencils.server.icon);
   });
 
   test("allows the final slot and refuses further additions", () => {

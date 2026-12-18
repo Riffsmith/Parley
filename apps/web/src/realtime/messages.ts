@@ -47,6 +47,8 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "client",
   "load-balancer",
   "component",
+  "queue",
+  "worker",
 ]);
 
 const SHAPE_VARIANTS: ReadonlySet<string> = new Set([

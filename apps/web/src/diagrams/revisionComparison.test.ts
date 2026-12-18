@@ -967,6 +967,67 @@ describe("compareRevisionDocuments", () => {
     ]);
   });
 
+  it("reports added and changed Queue and Worker nodes with their real type names", () => {
+    const after = document(
+      [
+        { id: "q", type: "queue", position: { x: 0, y: 0 }, label: "" },
+        {
+          id: "w",
+          type: "worker",
+          position: { x: 1, y: 1 },
+          label: "",
+        },
+        {
+          id: "named",
+          type: "worker",
+          position: { x: 2, y: 2 },
+          label: "Order processor",
+        },
+      ],
+      [],
+    );
+    const comparison = compareRevisionDocuments(emptyDocument, after);
+    expect(comparison.added.map((difference) => difference.name)).toEqual([
+      "Order processor",
+      "Unlabeled queue",
+      "Unlabeled worker",
+    ]);
+    expect(
+      comparison.added.every(
+        (difference) => !difference.name.includes("Unknown"),
+      ),
+    ).toBe(true);
+
+    const server = document(
+      [{ id: "n", type: "server", position: { x: 0, y: 0 }, label: "Jobs" }],
+      [],
+    );
+    const queue = document(
+      [{ id: "n", type: "queue", position: { x: 0, y: 0 }, label: "Jobs" }],
+      [],
+    );
+    const worker = document(
+      [{ id: "n", type: "worker", position: { x: 0, y: 0 }, label: "Jobs" }],
+      [],
+    );
+    expect(compareRevisionDocuments(server, queue).changed[0]?.fields).toEqual([
+      {
+        field: "type",
+        label: "Type",
+        before: "Server",
+        after: "Queue",
+      },
+    ]);
+    expect(compareRevisionDocuments(queue, worker).changed[0]?.fields).toEqual([
+      {
+        field: "type",
+        label: "Type",
+        before: "Queue",
+        after: "Worker",
+      },
+    ]);
+  });
+
   it("falls back to the raw type value for an unsupported node type", () => {
     // Only reachable through a hand-crafted document; validation rejects it.
     const weird = {

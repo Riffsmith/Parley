@@ -17,7 +17,7 @@ export const paletteGroups = [
   {
     id: "services-data",
     name: "Services & data",
-    stencilKeys: ["server", "api-service", "database"],
+    stencilKeys: ["server", "api-service", "database", "queue", "worker"],
   },
   {
     id: "shapes-text",

@@ -72,6 +72,8 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "client",
   "load-balancer",
   "component",
+  "queue",
+  "worker",
 ]);
 
 // Mirrors the v1 color-token rule in the API validation.

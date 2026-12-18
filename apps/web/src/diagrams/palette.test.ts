@@ -90,6 +90,8 @@ describe("picker catalogue and disclosure", () => {
       "Server",
       "API service",
       "Database",
+      "Queue",
+      "Worker",
       "Rectangle",
       "Ellipse",
       "Diamond",
@@ -103,7 +105,7 @@ describe("picker catalogue and disclosure", () => {
     expect(markup.indexOf(">UML</p>")).toBeLessThan(
       markup.indexOf('aria-label="Add Component"'),
     );
-    expect(markup.match(/<button/g)).toHaveLength(16);
+    expect(markup.match(/<button/g)).toHaveLength(18);
     expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
     expect(markup).not.toMatch(/role="menu(?:item)?"/);
     expect(markup).not.toContain("Component diagrams");
@@ -120,7 +122,7 @@ describe("picker catalogue and disclosure", () => {
   test("leaves a readable disabled catalogue and a reachable Return to canvas", () => {
     const markup = renderPicker(true, "Editing is locked.");
     expect(markup.match(/aria-disabled="true" tabindex="-1"/g)).toHaveLength(
-      14,
+      16,
     );
     expect(markup).toContain('role="status"');
     expect(markup).toContain("Editing is locked.");

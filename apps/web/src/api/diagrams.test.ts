@@ -427,6 +427,70 @@ describe("diagram nested retrieval API", () => {
     }
   });
 
+  test("accepts Queue and Worker nodes from a saved diagram", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: {
+              ...DOCUMENT_WITH_ELEMENTS,
+              nodes: [
+                {
+                  id: "node-queue",
+                  type: "queue",
+                  position: { x: 0, y: 0 },
+                  label: "Order jobs",
+                },
+                {
+                  id: "node-worker",
+                  type: "worker",
+                  position: { x: 180, y: 0 },
+                  label: "Order processor",
+                },
+                {
+                  id: "node-database",
+                  type: "database",
+                  position: { x: 360, y: 0 },
+                  label: "Orders DB",
+                },
+              ],
+              edges: [
+                {
+                  id: "edge-queue-worker",
+                  source: "node-queue",
+                  target: "node-worker",
+                  label: "Deliver job",
+                  endArrowhead: "arrow",
+                },
+                {
+                  id: "edge-worker-db",
+                  source: "node-worker",
+                  target: "node-database",
+                  label: "Write order record",
+                  endArrowhead: "arrow",
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    );
+
+    const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(
+        result.data.diagram.document.nodes.map((node) => node.type),
+      ).toEqual(["queue", "worker", "database"]);
+      expect(result.data.diagram.document.nodes[0]?.shape).toBeUndefined();
+      expect(result.data.diagram.document.nodes[0]?.label).toBe("Order jobs");
+    }
+  });
+
   test("accepts endpoint arrowheads on diagram edges and rejects invalid values", async () => {
     const edge = {
       id: "edge-1",
@@ -766,6 +830,14 @@ describe("diagram nested retrieval API", () => {
         "components",
         "component-diagram",
         "uml",
+        "Queue",
+        "Worker",
+        "queues",
+        "workers",
+        "message-queue",
+        "queue-node",
+        "worker-node",
+        "job-worker",
       ].map((type) => ({
         diagram: {
           ...DIAGRAM_DETAIL,

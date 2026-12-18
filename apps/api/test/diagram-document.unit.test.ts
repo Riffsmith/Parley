@@ -1334,6 +1334,142 @@ describe("UML Component node identity", () => {
   });
 });
 
+describe("Queue and Worker node identities", () => {
+  test("accepts both identities in full saves, node creation and label patches", () => {
+    const document = validDocument();
+    document.nodes = [
+      {
+        id: "n-api",
+        type: "api-service",
+        position: { x: 0, y: 0 },
+        label: "Orders API",
+      },
+      {
+        id: "n-queue",
+        type: "queue",
+        position: { x: 200, y: 0 },
+        label: "Order jobs",
+        size: { width: 200, height: 80 },
+      },
+      {
+        id: "n-worker",
+        type: "worker",
+        position: { x: 400, y: 0 },
+        label: "Order processor",
+        colorToken: "#12A4D9",
+      },
+      {
+        id: "n-database",
+        type: "database",
+        position: { x: 600, y: 0 },
+        label: "Orders DB",
+      },
+    ];
+    document.edges = [
+      {
+        id: "e-api-queue",
+        source: "n-api",
+        target: "n-queue",
+        label: "Enqueue job",
+        endArrowhead: "arrow",
+      },
+      {
+        id: "e-queue-worker",
+        source: "n-queue",
+        target: "n-worker",
+        label: "Deliver job",
+        endArrowhead: "arrow",
+      },
+      {
+        id: "e-worker-db",
+        source: "n-worker",
+        target: "n-database",
+        label: "Write order record",
+        endArrowhead: "arrow",
+      },
+    ];
+    const saved = validateSaveDiagramInput(bodyWith(document));
+    expect(saved).toEqual({ ok: true, value: document });
+
+    for (const node of document.nodes.slice(1, 3)) {
+      expect(
+        parseDiagramOperation({
+          opId: "create-async-type",
+          kind: "node.create",
+          payload: { node },
+        }),
+      ).toEqual({
+        opId: "create-async-type",
+        kind: "node.create",
+        payload: { node },
+      });
+    }
+    expect(
+      parseDiagramOperation({
+        opId: "rename-queue",
+        kind: "node.patch",
+        payload: { id: "n-queue", changes: { label: "Pending jobs" } },
+      }),
+    ).toEqual({
+      opId: "rename-queue",
+      kind: "node.patch",
+      payload: { id: "n-queue", changes: { label: "Pending jobs" } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "rename-worker",
+        kind: "node.patch",
+        payload: { id: "n-worker", changes: { label: "Background worker" } },
+      }),
+    ).toEqual({
+      opId: "rename-worker",
+      kind: "node.patch",
+      payload: { id: "n-worker", changes: { label: "Background worker" } },
+    });
+  });
+
+  test("keeps unknown, wrong-case and near-match Queue and Worker variants rejected", () => {
+    const base = validDocument().nodes[0]!;
+    for (const type of [
+      "Queue",
+      "Worker",
+      "queues",
+      "workers",
+      "message-queue",
+      "job-queue",
+      "queue-node",
+      "worker-node",
+      "job-worker",
+      "background-worker",
+    ]) {
+      expectFieldUnder(
+        "document.nodes[0].type",
+        bodyWith({
+          ...validDocument(),
+          nodes: [{ ...base, type }],
+          edges: [],
+        }),
+      );
+      expect(() =>
+        parseDiagramOperation({
+          opId: "bad-async-create",
+          kind: "node.create",
+          payload: {
+            node: { id: "n-x", type, position: { x: 0, y: 0 }, label: "X" },
+          },
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      parseDiagramOperation({
+        opId: "change-type",
+        kind: "node.patch",
+        payload: { id: "n-queue", changes: { type: "queue" } },
+      }),
+    ).toThrow();
+  });
+});
+
 describe("mirrored diagram save limits", () => {
   test("API validation constants match the shared diagramLimits contract", () => {
     // The API keeps local copies of the save-document bounds because Node runs

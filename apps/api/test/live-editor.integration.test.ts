@@ -1055,6 +1055,139 @@ describe("live editor controller against the real S5B server", () => {
     expect(fresh.document).toEqual(finalDocument);
   });
 
+  test("two signed-in editors create, connect, rename and sync Queue and Worker nodes", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const waitSaved = (editor: LiveDiagramEditor, version: number) =>
+      waitFor(() => {
+        const snapshot = editor.getSnapshot();
+        return snapshot.saved && snapshot.confirmedVersion === version
+          ? snapshot
+          : null;
+      });
+
+    // The Services & data stencils create ordinary persisted nodes.
+    const queueNode = createStencilNode(
+      stencils.queue,
+      { x: 40, y: 40 },
+      "node-queue",
+    );
+    const workerNode = createStencilNode(
+      stencils.worker,
+      { x: 240, y: 40 },
+      "node-worker",
+    );
+    expect(queueNode.type).toBe("queue");
+    expect(queueNode.label).toBe("Queue");
+    expect(workerNode.type).toBe("worker");
+    expect(workerNode.label).toBe("Worker");
+    expect(ownerEditor.enqueue(nodeCreateIntent(queueNode))).toBe(true);
+    const ownerCreatedQueue = await waitSaved(ownerEditor, 3);
+    expect(
+      ownerCreatedQueue.confirmed?.document.nodes.find(
+        (node) => node.id === "node-queue",
+      ),
+    ).toEqual(queueNode);
+    await waitForReady(memberEditor, 3);
+
+    expect(memberEditor.enqueue(nodeCreateIntent(workerNode))).toBe(true);
+    await waitSaved(memberEditor, 4);
+    await waitForReady(ownerEditor, 4);
+
+    expect(
+      ownerEditor.enqueue(
+        edgeCreateIntent({
+          id: "edge-queue-worker",
+          source: "node-queue",
+          target: "node-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        }),
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 5);
+    await waitForReady(memberEditor, 5);
+
+    // Renaming in the other profile keeps both canonical identities.
+    const queueBeforeEdit = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find((node) => node.id === "node-queue")!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(queueBeforeEdit, {
+          field: "label",
+          value: "Order jobs",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 6);
+    await waitForReady(ownerEditor, 6);
+
+    const workerBeforeEdit = ownerEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find((node) => node.id === "node-worker")!;
+    expect(
+      ownerEditor.enqueue(
+        nodePropertyIntent(workerBeforeEdit, {
+          field: "label",
+          value: "Order processor",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 7);
+    const memberFinal = await waitForReady(memberEditor, 7);
+    const ownerFinal = await waitForReady(ownerEditor, 7);
+    expect(ownerFinal.confirmed?.document).toEqual(
+      memberFinal.confirmed?.document,
+    );
+
+    const finalDocument = ownerFinal.confirmed!.document;
+    expect(finalDocument.nodes.map((node) => node.type)).toEqual([
+      "shape",
+      "router",
+      "queue",
+      "worker",
+    ]);
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-queue"),
+    ).toEqual({ ...queueNode, label: "Order jobs" });
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-worker"),
+    ).toEqual({ ...workerNode, label: "Order processor" });
+    expect(finalDocument.edges).toEqual(
+      expect.arrayContaining([
+        {
+          id: "edge-queue-worker",
+          source: "node-queue",
+          target: "node-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+      ]),
+    );
+
+    const fresh = await readDiagram(member.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(7);
+    expect(fresh.document).toEqual(finalDocument);
+  });
+
   test("two signed-in editors sync Diamond, Parallelogram and rounded corners", async () => {
     const { owner, member, workspace, start } = await fixture();
     const ownerEditor = createEditor(

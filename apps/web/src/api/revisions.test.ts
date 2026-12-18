@@ -683,6 +683,95 @@ describe("revision detail API", () => {
     }
   });
 
+  test("accepts a revision snapshot with Queue and Worker nodes and rejects near-matches", async () => {
+    const documentWithAsyncNodes: DiagramDocument = {
+      ...DOCUMENT,
+      nodes: [
+        {
+          id: "node-queue",
+          type: "queue",
+          position: { x: 0, y: 0 },
+          label: "Order jobs",
+        },
+        {
+          id: "node-worker",
+          type: "worker",
+          position: { x: 180, y: 0 },
+          label: "Order processor",
+        },
+        {
+          id: "node-database",
+          type: "database",
+          position: { x: 360, y: 0 },
+          label: "Orders DB",
+        },
+      ],
+      edges: [
+        {
+          id: "edge-queue-worker",
+          source: "node-queue",
+          target: "node-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "edge-worker-db",
+          source: "node-worker",
+          target: "node-database",
+          label: "Write order record",
+          endArrowhead: "arrow",
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          revision: { ...DETAIL, document: documentWithAsyncNodes },
+        }),
+      ),
+    );
+    expect(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID)).toEqual({
+      ok: true,
+      data: { revision: { ...DETAIL, document: documentWithAsyncNodes } },
+    });
+
+    for (const type of [
+      "Queue",
+      "Worker",
+      "queues",
+      "workers",
+      "message-queue",
+      "queue-node",
+      "worker-node",
+      "job-worker",
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            revision: {
+              ...DETAIL,
+              document: {
+                ...DOCUMENT,
+                nodes: [
+                  {
+                    id: "node-1",
+                    type,
+                    position: { x: 0, y: 0 },
+                    label: "X",
+                  },
+                ],
+                edges: [],
+              },
+            },
+          }),
+        ),
+      );
+      invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
+    }
+  });
+
   test("rejects a revision with a different revision id", async () => {
     vi.stubGlobal(
       "fetch",

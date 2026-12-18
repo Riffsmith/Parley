@@ -1,6 +1,6 @@
 # Local school demo runbook
 
-Status: S12 delivered the local packaging, sample recipes, spoken demo, fallback fixture and verification checklist. S12, S11 and Day 4 remain `IMPLEMENTED_AWAITING_USER_VERIFICATION` until the owner completes the combined S11/S12 checks. This runbook uses the local PostgreSQL + single Fastify API + Vite frontend path only; no hosting, seeder, importer, template system or new stencil was added. There is no committed sample mechanism, so the two samples use short owner-driven creation recipes with the existing palette. No browser was operated, automated or screenshotted by any agent.
+Status: S12 delivered the local packaging, sample recipes, spoken demo, fallback fixture and verification checklist. S12, S11 and Day 4 remain `IMPLEMENTED_AWAITING_USER_VERIFICATION` until the owner completes the combined S11/S12 checks. This runbook uses the local PostgreSQL + single Fastify API + Vite frontend path only; no hosting, seeder, importer or template system was added. There is no committed sample mechanism, so the samples and the finished Asynchronous order processing demo use short owner-driven creation recipes with the existing palette. The Queue and Worker stencils were added in the later async processing slice. No browser was operated, automated or screenshotted by any agent.
 
 See [user workflows](../product/user-workflows.md), [task progress](task-breakdown.md) and the [latest report](../handover/latest-session-report.md) for verification evidence and the single owner checklist.
 
@@ -44,9 +44,9 @@ pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && g
 
 `pnpm test` needs the disposable `parley_test` database above. The build emits a pre-existing React Flow chunk-size notice over 500 kB; that notice is not a failure.
 
-## 2. Prepare the two samples (existing palette only)
+## 2. Prepare the demo diagrams (existing palette only)
 
-No seeder exists and none is required. Create both diagrams once in the owner profile in a shared workspace, then keep them for rehearsal and the demo. Existing palette buttons: Router, Switch, Firewall, Client, Load balancer, Server, Database, API service, Rectangle, Ellipse, Text, and Component (under the collapsed UML group). To build a sample: click a palette button to place the node, drag nodes apart, select a node and edit its Label in Properties (press Enter or blur to commit; F2 focuses Properties), drag from a node's connection handle to another node to create a connection, and select a connection to edit its label or press Delete to remove it. The live editor reports Saved only after the server confirms each edit; wait for Saved before saving a revision.
+No seeder or template exists and none is required. Create each diagram once in the owner profile in a shared workspace, then keep it for rehearsal and the demo. Existing palette buttons, in order: Router, Switch, Firewall, Client, Load balancer, Server, API service, Database, Queue, Worker, Rectangle, Ellipse, Diamond, Parallelogram, Text, and Component (under the collapsed UML group). To build a diagram: click a palette button to place the node, drag nodes apart, select a node and edit its Label in Properties (press Enter or blur to commit; F2 focuses Properties), drag from a node's connection handle to another node to create a connection, and select a connection to edit its label, set Start/End arrowheads, or press Delete to remove it. The live editor reports Saved only after the server confirms each edit; wait for Saved before saving a revision.
 
 ### Sample 1 — Checkout Timeout Review (network troubleshooting)
 
@@ -87,6 +87,28 @@ No seeder exists and none is required. Create both diagrams once in the owner pr
 4. Wait for Saved and confirm both nodes keep the Component badge after renaming.
 
 This sample demonstrates visual notation only. The Component stencil is a persisted visual identity, not a UML model: the labeled connections are ordinary diagram edges, and the `HTTPS` and `SQL` labels carry no enforced interface, dependency or any other UML semantic relationship. Nothing validates or interprets the notation.
+
+### Finished demo — Asynchronous order processing
+
+**Fixture status:** this diagram does **not** exist in the repository or in any pre-seeded workspace. There is no seeder, importer, template or copy feature, and agents did not create, migrate or modify development data. The owner must assemble this one diagram once in Firefox with the recipe below. Queue and Worker are new persisted node types: reload both signed-in browser profiles onto the same current build before either profile inserts a Queue or Worker node, because older open tabs reject unknown node types.
+
+1. Create one diagram named `Asynchronous order processing`.
+2. In Services & data, place these five nodes left to right on the same row, with about 60 px between boxes (for example at these diagram positions, where the default box is 160 × 56):
+   - `Storefront` — type `Client`, at about `x=0, y=0`
+   - `Orders API` — type `API service`, at about `x=220, y=0`
+   - `Order jobs` — type `Queue`, at about `x=440, y=0`
+   - `Order processor` — type `Worker`, at about `x=660, y=0`
+   - `Orders DB` — type `Database`, at about `x=880, y=0`
+     Rename each placed node in Properties to the quoted label. The stored type and glyph stay Client, API service, Queue, Worker and Database.
+3. Place one **Text** node below the row, not connected to anything, at about `x=220, y=120`. Set its Text to exactly: `The API accepts the order. The worker processes it separately.` Drag its bottom-right corner wider (about 480 px) so the sentence stays readable. This picture describes the architecture; it does not simulate queue execution or worker processing.
+4. Connect the row left to right with four existing default Right → Left connections (drag from each node's right handle to the next node's left handle), then set each connection's label in Properties:
+   - `Storefront` → `Orders API` — label `Submit order`
+   - `Orders API` → `Order jobs` — label `Enqueue job`
+   - `Order jobs` → `Order processor` — label `Deliver job`
+   - `Order processor` → `Orders DB` — label `Write order record`
+     No bend points are needed; keep the automatic curves. The point of the example is that the API accepts the order and the worker processes it separately.
+5. Select each of the four connections and set **Properties → End** to `Arrow` and leave **Start** at `None`. Confirm all four arrowheads point left to right into the target nodes, all labels are readable, no edges cross, and the diagram reports Saved. Zoom to fit if needed.
+6. **Presentation beat (comments):** select the `Order jobs` node (not a connection), open **Inspector → Comments → This element** and start one discussion with the question `What happens if the worker falls behind?`. Move `Order jobs` slightly and reload the page: the question stays attached to that node by its stable element ID, not to a screen position. In the second signed-in profile, select `Order jobs` and press **Refresh comments** (comments are HTTP-only) to show the same question attached to the diagram. Mention that the stored type remains Queue after renaming and that sandbox/live status is not simulated.
 
 ## 3. Spoken demo (short)
 

@@ -534,6 +534,177 @@ describe("diagram document adapter", () => {
     }
   });
 
+  test("round-trips Queue and Worker identities and keeps type after a label change", () => {
+    const document: DiagramDocument = {
+      schemaVersion: 1,
+      version: 4,
+      nodes: [
+        {
+          id: "n-api",
+          type: "api-service",
+          position: { x: 0, y: 20 },
+          label: "Orders API",
+        },
+        {
+          id: "n-queue",
+          type: "queue",
+          position: { x: 200, y: 20 },
+          label: "Order jobs",
+          colorToken: "accent",
+          size: { width: 200, height: 80 },
+        },
+        {
+          id: "n-worker",
+          type: "worker",
+          position: { x: 420, y: 20 },
+          label: "Order processor",
+        },
+        {
+          id: "n-db",
+          type: "database",
+          position: { x: 640, y: 20 },
+          label: "Orders DB",
+        },
+      ],
+      edges: [
+        {
+          id: "e-api-queue",
+          source: "n-api",
+          target: "n-queue",
+          label: "Enqueue job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "e-queue-worker",
+          source: "n-queue",
+          target: "n-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "e-worker-db",
+          source: "n-worker",
+          target: "n-db",
+          label: "Write order record",
+          endArrowhead: "arrow",
+        },
+      ],
+    };
+    expect(documentValidationMessage(document)).toBeNull();
+    const flow = toFlow(document);
+    expect(flow.nodes.map((node) => node.data.nodeType)).toEqual([
+      "api-service",
+      "queue",
+      "worker",
+      "database",
+    ]);
+    expect(flow.nodes[1]?.data.shape).toBeUndefined();
+    expect(toDocument(flow.nodes, flow.edges, 4)).toEqual(document);
+
+    const renamed = toDocument(
+      flow.nodes.map((node) =>
+        node.id === "n-queue"
+          ? { ...node, data: { ...node.data, label: "Pending jobs" } }
+          : node.id === "n-worker"
+            ? { ...node, data: { ...node.data, label: "Background worker" } }
+            : node,
+      ),
+      flow.edges,
+      4,
+    );
+    expect(renamed.nodes[1]).toEqual({
+      ...document.nodes[1],
+      label: "Pending jobs",
+    });
+    expect(renamed.nodes[1]?.type).toBe("queue");
+    expect(renamed.nodes[2]?.type).toBe("worker");
+    expect(stencils[renamed.nodes[1]!.type as "queue"].name).toBe("Queue");
+    expect(stencils[renamed.nodes[2]!.type as "worker"].name).toBe("Worker");
+    expect(renamed.edges).toEqual(document.edges);
+    expect(documentValidationMessage(renamed)).toBeNull();
+  });
+
+  test("maps saved revision snapshots with Queue and Worker to their real stencils", () => {
+    const snapshot: DiagramDocument = {
+      schemaVersion: 1,
+      version: 5,
+      nodes: [
+        {
+          id: "rev-queue",
+          type: "queue",
+          position: { x: 0, y: 0 },
+          label: "Order jobs",
+        },
+        {
+          id: "rev-worker",
+          type: "worker",
+          position: { x: 200, y: 0 },
+          label: "Order processor",
+        },
+        {
+          id: "rev-db",
+          type: "database",
+          position: { x: 400, y: 0 },
+          label: "Orders DB",
+        },
+      ],
+      edges: [
+        {
+          id: "rev-e1",
+          source: "rev-queue",
+          target: "rev-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "rev-e2",
+          source: "rev-worker",
+          target: "rev-db",
+          label: "Write order record",
+          endArrowhead: "arrow",
+        },
+      ],
+    };
+    const flow = toFlow(snapshot);
+    expect(flow.nodes.map((node) => node.data.nodeType)).toEqual([
+      "queue",
+      "worker",
+      "database",
+    ]);
+    expect(stencils[flow.nodes[0]!.data.nodeType as "queue"].name).toBe(
+      "Queue",
+    );
+    expect(stencils[flow.nodes[1]!.data.nodeType as "worker"].name).toBe(
+      "Worker",
+    );
+    expect(toDocument(flow.nodes, flow.edges, 5)).toEqual(snapshot);
+  });
+
+  test("rejects unknown and near-match Queue and Worker variants", () => {
+    const stored = STORED_DOCUMENT.nodes[0]!;
+    for (const type of [
+      "Queue",
+      "Worker",
+      "queues",
+      "workers",
+      "message-queue",
+      "job-queue",
+      "queue-node",
+      "worker-node",
+      "job-worker",
+      "background-worker",
+    ]) {
+      const invalid: DiagramDocument = {
+        ...STORED_DOCUMENT,
+        nodes: [{ ...stored, type: type as never }],
+        edges: [],
+      };
+      expect(documentValidationMessage(invalid)).toBe(
+        "This diagram contains an unsupported node type.",
+      );
+    }
+  });
+
   test("maps saved revision snapshots with Client and Load balancer to their real stencils", () => {
     const snapshot: DiagramDocument = {
       schemaVersion: 1,

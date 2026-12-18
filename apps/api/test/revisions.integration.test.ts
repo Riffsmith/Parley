@@ -1418,6 +1418,167 @@ describe("named diagram revisions (S9A)", () => {
     ).toEqual(after);
   });
 
+  test("saved revision snapshots keep Queue and Worker identities across later edits", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const documentWithAsyncNodes: DiagramDocument = {
+      schemaVersion: 1,
+      version: 2,
+      nodes: [
+        {
+          id: "node-queue",
+          type: "queue",
+          position: { x: 0, y: 0 },
+          label: "Order jobs",
+          size: { width: 176, height: 72 },
+        },
+        {
+          id: "node-worker",
+          type: "worker",
+          position: { x: 200, y: 0 },
+          label: "Order processor",
+        },
+        {
+          id: "node-database",
+          type: "database",
+          position: { x: 400, y: 0 },
+          label: "Orders DB",
+        },
+      ],
+      edges: [
+        {
+          id: "edge-queue-worker",
+          source: "node-queue",
+          target: "node-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "edge-worker-db",
+          source: "node-worker",
+          target: "node-database",
+          label: "Write order record",
+          endArrowhead: "arrow",
+        },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      documentWithAsyncNodes,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = (savedResponse.json() as { diagram: DiagramDetail }).diagram;
+    expect(saved.document.nodes.map((node) => node.type)).toEqual([
+      "queue",
+      "worker",
+      "database",
+    ]);
+
+    const beforeResponse = await captureRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "Before" },
+    );
+    expect(beforeResponse.statusCode).toBe(201);
+    const before = (
+      beforeResponse.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(before.document).toEqual(saved.document);
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "rename-queue",
+      kind: "node.patch",
+      payload: { id: "node-queue", changes: { label: "Pending jobs" } },
+    });
+    await apply({
+      opId: "resize-worker",
+      kind: "node.patch",
+      payload: {
+        id: "node-worker",
+        changes: { size: { width: 240, height: 96 } },
+      },
+    });
+
+    const afterResponse = await captureRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "After" },
+    );
+    expect(afterResponse.statusCode).toBe(201);
+    const after = (afterResponse.json() as { revision: DiagramRevisionDetail })
+      .revision;
+    expect(after.sourceVersion).toBe(5);
+    expect(after.document.nodes.map((node) => node.type)).toEqual([
+      "queue",
+      "worker",
+      "database",
+    ]);
+    expect(after.document.nodes[0]).toMatchObject({
+      id: "node-queue",
+      type: "queue",
+      label: "Pending jobs",
+      size: { width: 176, height: 72 },
+    });
+    expect(after.document.nodes[1]).toMatchObject({
+      id: "node-worker",
+      type: "worker",
+      label: "Order processor",
+      size: { width: 240, height: 96 },
+    });
+    expect(after.document.edges).toEqual(documentWithAsyncNodes.edges);
+
+    // A later edit moves the live diagram on; both snapshots stay unchanged.
+    await apply({
+      opId: "move-worker",
+      kind: "node.move",
+      payload: { id: "node-worker", position: { x: 20, y: 60 } },
+    });
+    const beforeDetail = await getRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      before.id,
+    );
+    expect(beforeDetail.statusCode).toBe(200);
+    const beforeAfterwards = (
+      beforeDetail.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(beforeAfterwards).toEqual(before);
+    expect(beforeAfterwards.document.nodes[0]).toMatchObject({
+      id: "node-queue",
+      type: "queue",
+      label: "Order jobs",
+      size: { width: 176, height: 72 },
+    });
+    expect(beforeAfterwards.document.nodes[1]).toMatchObject({
+      id: "node-worker",
+      type: "worker",
+      label: "Order processor",
+    });
+    const afterDetail = await getRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      after.id,
+    );
+    expect(
+      (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
+    ).toEqual(after);
+  });
+
   test("saved revision snapshots keep Diamond, Parallelogram and rounding while older snapshots stay unchanged", async () => {
     const { owner, member, workspace, diagram } = await collaboratorFixture();
     const beforeResponse = await captureRevision(

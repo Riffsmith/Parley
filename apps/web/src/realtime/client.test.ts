@@ -1052,6 +1052,120 @@ describe("protocol boundary and reducer helpers", () => {
     }
   });
 
+  test("accepts Queue and Worker snapshot and node.create frames and rejects near-matches", () => {
+    const document: DiagramDocument = {
+      schemaVersion: 1,
+      version: 3,
+      nodes: [
+        {
+          id: "n-queue",
+          type: "queue",
+          position: { x: 0, y: 0 },
+          label: "Order jobs",
+        },
+        {
+          id: "n-worker",
+          type: "worker",
+          position: { x: 160, y: 0 },
+          label: "Order processor",
+        },
+        {
+          id: "n-db",
+          type: "database",
+          position: { x: 320, y: 0 },
+          label: "Orders DB",
+        },
+      ],
+      edges: [
+        {
+          id: "e-queue-worker",
+          source: "n-queue",
+          target: "n-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "e-worker-db",
+          source: "n-worker",
+          target: "n-db",
+          label: "Write order record",
+          endArrowhead: "arrow",
+        },
+      ],
+    };
+    const snapshot = parseServerFrame(
+      JSON.stringify({
+        type: "snapshot",
+        workspaceId: WORKSPACE_ID,
+        diagramId: DIAGRAM_ID,
+        version: 3,
+        document,
+      }),
+    );
+    expect(snapshot.ok).toBe(true);
+    if (snapshot.ok && snapshot.message.type === "snapshot") {
+      expect(snapshot.message.document.nodes.map((node) => node.type)).toEqual([
+        "queue",
+        "worker",
+        "database",
+      ]);
+      expect(snapshot.message.document.edges[0]?.label).toBe("Deliver job");
+    }
+    const broadcast = parseServerFrame(
+      JSON.stringify({
+        type: "broadcast",
+        opId: "op-create-worker",
+        version: 4,
+        operation: {
+          opId: "op-create-worker",
+          kind: "node.create",
+          payload: {
+            node: {
+              id: "n-worker-2",
+              type: "worker",
+              position: { x: 480, y: 0 },
+              label: "Order processor",
+            },
+          },
+        },
+      }),
+    );
+    expect(broadcast.ok).toBe(true);
+
+    for (const type of [
+      "Queue",
+      "Worker",
+      "queues",
+      "workers",
+      "message-queue",
+      "queue-node",
+      "worker-node",
+      "job-worker",
+    ]) {
+      const unknown = parseServerFrame(
+        JSON.stringify({
+          type: "snapshot",
+          workspaceId: WORKSPACE_ID,
+          diagramId: DIAGRAM_ID,
+          version: 3,
+          document: {
+            ...document,
+            nodes: [
+              {
+                id: "n-unknown",
+                type,
+                position: { x: 0, y: 0 },
+                label: "Unknown",
+              },
+            ],
+            edges: [],
+          },
+        }),
+      );
+      expect(unknown.ok).toBe(false);
+    }
+  });
+
   test("accepts Component snapshot and node.create frames and rejects Component near-matches", () => {
     const document: DiagramDocument = {
       schemaVersion: 1,

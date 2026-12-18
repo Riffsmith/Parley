@@ -1500,6 +1500,150 @@ describe("committed diagram operations", () => {
     ).toEqual(row.document);
   });
 
+  test("saves and reloads Queue and Worker with labeled arrow connections and preserves them across edits", async () => {
+    const { workspace, owner, start } = await fixture();
+    const submitted: DiagramDocument = {
+      schemaVersion: 1,
+      version: start.version,
+      nodes: [
+        {
+          id: "n-api",
+          type: "api-service",
+          position: { x: 0, y: 0 },
+          label: "Orders API",
+        },
+        {
+          id: "n-queue",
+          type: "queue",
+          position: { x: 200, y: 0 },
+          label: "Order jobs",
+        },
+        {
+          id: "n-worker",
+          type: "worker",
+          position: { x: 400, y: 0 },
+          label: "Order processor",
+        },
+        {
+          id: "n-database",
+          type: "database",
+          position: { x: 600, y: 0 },
+          label: "Orders DB",
+        },
+      ],
+      edges: [
+        {
+          id: "e-api-queue",
+          source: "n-api",
+          target: "n-queue",
+          label: "Enqueue job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "e-queue-worker",
+          source: "n-queue",
+          target: "n-worker",
+          label: "Deliver job",
+          endArrowhead: "arrow",
+        },
+        {
+          id: "e-worker-db",
+          source: "n-worker",
+          target: "n-database",
+          label: "Write order record",
+          endArrowhead: "arrow",
+        },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      submitted,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = savedResponse.json<{ diagram: DiagramDetail }>().diagram;
+    expect(saved.version).toBe(start.version + 1);
+    expect(saved.document).toEqual({
+      ...submitted,
+      version: start.version + 1,
+    });
+
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json<{ diagram: DiagramDetail }>().diagram.document).toEqual(
+      saved.document,
+    );
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          actorId: owner.user.id,
+          workspaceId: workspace.id,
+          diagramId: start.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "rename-queue",
+      kind: "node.patch",
+      payload: { id: "n-queue", changes: { label: "Pending jobs" } },
+    });
+    await apply({
+      opId: "rename-worker",
+      kind: "node.patch",
+      payload: { id: "n-worker", changes: { label: "Background worker" } },
+    });
+    await apply({
+      opId: "resize-worker",
+      kind: "node.patch",
+      payload: {
+        id: "n-worker",
+        changes: { size: { width: 240, height: 96 } },
+      },
+    });
+    await apply({
+      opId: "color-queue",
+      kind: "node.patch",
+      payload: { id: "n-queue", changes: { colorToken: "#12A4D9" } },
+    });
+    const row = await readDiagramRow(start.id);
+    expect(row.document.nodes.map((node) => node.type)).toEqual([
+      "api-service",
+      "queue",
+      "worker",
+      "database",
+    ]);
+    expect(row.document.nodes[1]).toMatchObject({
+      id: "n-queue",
+      type: "queue",
+      label: "Pending jobs",
+      colorToken: "#12A4D9",
+    });
+    expect(row.document.nodes[2]).toMatchObject({
+      id: "n-worker",
+      type: "worker",
+      label: "Background worker",
+      size: { width: 240, height: 96 },
+    });
+    expect(row.document.edges).toEqual(submitted.edges);
+
+    const reloaded = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(reloaded.statusCode).toBe(200);
+    expect(
+      reloaded.json<{ diagram: DiagramDetail }>().diagram.document,
+    ).toEqual(row.document);
+  });
+
   test("saves endpoint choices and empty labels while preserving an explicit shape name", async () => {
     const { workspace, owner, start, apply, read } = await fixture();
     const shape: DiagramNode = {

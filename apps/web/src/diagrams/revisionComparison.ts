@@ -72,6 +72,8 @@ const NODE_TYPE_LABELS: Readonly<Record<string, string>> = {
   client: "Client",
   "load-balancer": "Load balancer",
   component: "Component",
+  queue: "Queue",
+  worker: "Worker",
 };
 
 const DEFAULT_COLOR_LABEL = "Default";

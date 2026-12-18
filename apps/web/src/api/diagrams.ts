@@ -36,6 +36,8 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "client",
   "load-balancer",
   "component",
+  "queue",
+  "worker",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

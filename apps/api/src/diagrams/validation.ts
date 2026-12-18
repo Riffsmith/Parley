@@ -51,6 +51,8 @@ const NODE_TYPES: readonly string[] = [
   "client",
   "load-balancer",
   "component",
+  "queue",
+  "worker",
 ];
 const SHAPE_VARIANTS: readonly string[] = [
   "rectangle",

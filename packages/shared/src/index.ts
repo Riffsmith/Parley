@@ -137,7 +137,9 @@ export type DiagramNodeType =
   | "api-service"
   | "client"
   | "load-balancer"
-  | "component";
+  | "component"
+  | "queue"
+  | "worker";
 
 export type DiagramShapeVariant =
   "rectangle" | "ellipse" | "diamond" | "parallelogram";
