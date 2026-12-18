@@ -48,6 +48,10 @@ import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { DiagramRevisionPreview } from "../diagrams/DiagramRevisionPreview.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
 import { StencilPalette } from "../diagrams/StencilPalette.tsx";
+import {
+  paletteDisabledReason,
+  palettePlacementPane,
+} from "../diagrams/palette.ts";
 import { nodeResizeIntent, type NodeGeometry } from "../diagrams/nodeResize.ts";
 import { NodeResizeContext } from "../diagrams/nodeResizeContext.ts";
 import {
@@ -269,6 +273,7 @@ export function DiagramEditorPage({
     ParleyEdge
   > | null>(null);
   const [placementError, setPlacementError] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [propertyDraftDirty, setPropertyDraftDirty] = useState(false);
   const authUserId = auth.user?.id ?? null;
   const [inspectorPreference, setInspectorPreference] =
@@ -302,6 +307,33 @@ export function DiagramEditorPage({
     null,
   );
   const { nodes, edges } = flowDraft;
+  const pickerBlocked =
+    previewRevision !== null || inspectorSurface === "sheet" || confirmExit;
+
+  const handlePickerOpenChange = useCallback((open: boolean) => {
+    if (open) {
+      for (const container of [
+        documentDisclosuresRef.current,
+        canvasRef.current,
+      ]) {
+        container
+          ?.querySelectorAll<HTMLDetailsElement>(
+            'details[name="editor-disclosure"][open]',
+          )
+          .forEach((disclosure) => {
+            disclosure.open = false;
+          });
+      }
+    }
+    setPlacementError(false);
+    setPickerOpen(open);
+  }, []);
+
+  useEffect(() => {
+    if (pickerBlocked) {
+      setPickerOpen(false);
+    }
+  }, [pickerBlocked]);
 
   useEffect(() => {
     activeRef.current = true;
@@ -594,6 +626,7 @@ export function DiagramEditorPage({
     setDiagramName("");
     setDiagramUpdatedAt("");
     setPlacementError(false);
+    setPickerOpen(false);
     setPropertyDraftDirty(false);
     setPreviewRevision(null);
     setConfirmExit(false);
@@ -1195,35 +1228,60 @@ export function DiagramEditorPage({
     return false;
   }
 
-  function handleAddStencil(stencil: Stencil): void {
+  function handleAddStencil(
+    stencil: Stencil,
+    picker: DOMRectReadOnly,
+  ): boolean {
     const canvas = canvasRef.current;
+    const controller = controllerRef.current;
+    const snapshot = controller?.getSnapshot();
     if (
-      !canEdit ||
-      !controllerRef.current ||
+      !snapshot?.canEdit ||
+      !controller ||
       !flow?.viewportInitialized ||
       !canvas ||
-      stencilLimitReached(liveDocument?.nodes.length ?? 0)
+      pickerBlocked ||
+      stencilLimitReached(snapshot.document?.nodes.length ?? 0)
     ) {
-      return;
+      return false;
     }
     const rect = canvas.getBoundingClientRect();
-    const position = stencilPlacement(
+    const left = rect.left + canvas.clientLeft;
+    const top = rect.top + canvas.clientTop;
+    const tools = canvas.querySelector("[data-canvas-tools]");
+    const zoom = flow.getZoom();
+    const pane = palettePlacementPane(
       {
-        left: rect.left + canvas.clientLeft,
-        top: rect.top + canvas.clientTop,
-        width: canvas.clientWidth,
-        height: canvas.clientHeight,
+        left: Math.max(0, left),
+        top: Math.max(0, top),
+        right: Math.min(
+          left + canvas.clientWidth,
+          document.documentElement.clientWidth,
+        ),
+        bottom: Math.min(
+          top + canvas.clientHeight,
+          document.documentElement.clientHeight,
+          (tools?.getBoundingClientRect().top ?? rect.bottom) - 8,
+        ),
       },
-      flow.getZoom(),
-      liveDocument?.nodes.length ?? 0,
-      flow.screenToFlowPosition,
+      picker,
+      zoom,
     );
+    const position = pane
+      ? stencilPlacement(
+          pane,
+          zoom,
+          snapshot.document?.nodes.length ?? 0,
+          flow.screenToFlowPosition,
+        )
+      : null;
     setPlacementError(position === null);
-    if (position !== null) {
-      const id = createNodeId();
-      const node = createStencilNode(stencil, position, id);
-      controllerRef.current.enqueue(nodeCreateIntent(node));
+    if (position === null) {
+      return false;
     }
+    const id = createNodeId();
+    const node = createStencilNode(stencil, position, id);
+    return controller.enqueue(nodeCreateIntent(node));
   }
 
   function handlePropertyEdit(
@@ -1528,6 +1586,7 @@ export function DiagramEditorPage({
           overlayHostRef={navigationOverlayHostRef}
           previewOpen={previewRevision !== null}
           sheetBlocked={inspectorSurface === "sheet"}
+          pickerOpen={pickerOpen && !pickerBlocked}
           onNavigate={requestExit}
         />
         <a
@@ -1637,28 +1696,23 @@ export function DiagramEditorPage({
         </div>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <StencilPalette
-            addDisabled={
-              editingLocked || !flow?.viewportInitialized || atNodeLimit
-            }
-            onAdd={handleAddStencil}
-          />
-          <div role="status" className="text-helper text-text-secondary">
-            {atNodeLimit ? (
-              <p className="mt-2">
-                This diagram has reached the {diagramLimits.maxNodes}-element
-                limit. Delete an element to add another.
-              </p>
-            ) : placementError ? (
-              <p className="mt-2">
-                Pan back toward the diagram or use Fit view before adding
-                another element.
-              </p>
-            ) : null}
-          </div>
-        </div>
+      <div className="relative z-[21] mt-3 flex flex-wrap items-start justify-between gap-3">
+        <StencilPalette
+          key={scope}
+          open={pickerOpen && !pickerBlocked}
+          blocked={pickerBlocked}
+          onOpenChange={handlePickerOpenChange}
+          disabledReason={paletteDisabledReason({
+            canvasReady:
+              liveDocument !== null && Boolean(flow?.viewportInitialized),
+            editingLocked,
+            atNodeLimit,
+          })}
+          placementError={placementError}
+          onPointerDown={protectPropertyDraft}
+          onReturn={() => canvasRef.current?.focus({ preventScroll: true })}
+          onAdd={handleAddStencil}
+        />
         <button
           ref={inspectorTriggerRef}
           type="button"
@@ -1797,7 +1851,7 @@ export function DiagramEditorPage({
             {liveDocument && nodes.length === 0 ? (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
                 <p className="max-w-[360px] rounded-panel border border-border-subtle bg-surface-panel px-4 py-3 text-center text-body text-text-secondary">
-                  Choose an element from the palette to start this diagram.
+                  Use Add element to start this diagram.
                 </p>
               </div>
             ) : null}

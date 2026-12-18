@@ -1,230 +1,256 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
+import { StencilPalette } from "./StencilPalette.tsx";
 import {
-  createPaletteOpenState,
-  paletteGroupSectionLabel,
+  isRepeatedPaletteActivation,
+  paletteDisabledReason,
+  paletteFocusTarget,
   paletteGroups,
-  paletteGroupStencils,
-  togglePaletteGroup,
+  paletteOutsidePointer,
+  palettePlacementPane,
 } from "./palette.ts";
-import { stencils } from "./stencils.ts";
+import { stencils, stencilPlacement } from "./stencils.ts";
 
-const paletteSource = readFileSync(
-  fileURLToPath(new URL("./palette.ts", import.meta.url)),
-  "utf8",
-);
-const componentSource = readFileSync(
-  fileURLToPath(new URL("./StencilPalette.tsx", import.meta.url)),
+const pickerSource = readFileSync(
+  new URL("./StencilPalette.tsx", import.meta.url),
   "utf8",
 );
 const pageSource = readFileSync(
-  fileURLToPath(new URL("../pages/DiagramEditorPage.tsx", import.meta.url)),
+  new URL("../pages/DiagramEditorPage.tsx", import.meta.url),
   "utf8",
 );
 
-describe("palette metadata", () => {
-  test("places all twelve stencils exactly once in the required groups", () => {
+function renderPicker(
+  open: boolean,
+  disabledReason: string | null = null,
+  blocked = false,
+) {
+  return renderToStaticMarkup(
+    createElement(StencilPalette, {
+      open,
+      blocked,
+      disabledReason,
+      placementError: false,
+      onOpenChange: () => {},
+      onPointerDown: () => {},
+      onReturn: () => {},
+      onAdd: () => false,
+    }),
+  );
+}
+
+describe("picker catalogue and disclosure", () => {
+  test("shows one trigger and omits stencil buttons when closed", () => {
+    const markup = renderPicker(false);
+    expect(markup.match(/<button/g)).toHaveLength(1);
+    expect(markup).toContain("Add element");
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain("aria-controls=");
+  });
+
+  test("disables the trigger when another editor surface owns focus", () => {
+    const markup = renderPicker(false, null, true);
+    expect(markup).toMatch(/<button[^>]+disabled=""[^>]+aria-expanded="false"/);
+    expect(pageSource).toContain("open={pickerOpen && !pickerBlocked}");
+    expect(pageSource).toContain("blocked={pickerBlocked}");
+  });
+
+  test("renders each existing entry exactly once in group and stencil order", () => {
+    const markup = renderPicker(true);
     expect(
-      paletteGroups.map((group) => ({
-        name: group.name,
-        keys: group.stencilKeys,
-      })),
+      [...markup.matchAll(/aria-label="Add ([^"]+)"/g)].map(
+        (match) => match[1],
+      ),
     ).toEqual([
-      {
-        name: "Network",
-        keys: ["router", "switch", "firewall", "client", "load-balancer"],
-      },
-      {
-        name: "Services & data",
-        keys: ["server", "api-service", "database"],
-      },
-      { name: "Shapes & text", keys: ["rectangle", "ellipse", "text"] },
-      { name: "UML", keys: ["component"] },
+      "Router",
+      "Switch",
+      "Firewall",
+      "Client",
+      "Load balancer",
+      "Server",
+      "API service",
+      "Database",
+      "Rectangle",
+      "Ellipse",
+      "Text",
+      "Component",
     ]);
-
-    const listedKeys = paletteGroups.flatMap((group) => group.stencilKeys);
-    expect(listedKeys).toHaveLength(12);
-    expect(new Set(listedKeys).size).toBe(12);
-    expect(new Set(listedKeys)).toEqual(new Set(Object.keys(stencils)));
-
-    for (const group of paletteGroups) {
-      expect(
-        paletteGroupStencils(group).map((stencil) => stencil.name),
-      ).toEqual(group.stencilKeys.map((key) => stencils[key].name));
-      for (const key of group.stencilKeys) {
-        expect(stencils[key].name).toBe(stencils[key].defaultLabel);
-      }
+    expect(
+      [...markup.matchAll(/<p[^>]*>([^<]+)<\/p>/g)].map((match) => match[1]),
+    ).toEqual(["Network", "Services &amp; data", "Shapes &amp; text", "UML"]);
+    expect(markup.indexOf(">UML</p>")).toBeLessThan(
+      markup.indexOf('aria-label="Add Component"'),
+    );
+    expect(markup.match(/<button/g)).toHaveLength(14);
+    expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/role="menu(?:item)?"/);
+    expect(markup).not.toContain("Component diagrams");
+    const keys = paletteGroups.flatMap((group) => group.stencilKeys);
+    expect(new Set(keys)).toEqual(new Set(Object.keys(stencils)));
+    for (const key of keys) {
+      expect(stencils[key].name).toBe(stencils[key].defaultLabel);
     }
   });
 
-  test("appends Client and Load balancer after the existing Network entries", () => {
-    const network = paletteGroups.find((group) => group.id === "network");
-    expect(network).toBeDefined();
-    expect(
-      paletteGroupStencils(network!).map((stencil) => stencil.name),
-    ).toEqual(["Router", "Switch", "Firewall", "Client", "Load balancer"]);
-    expect(
-      paletteGroupStencils(network!).map((stencil) => stencil.type),
-    ).toEqual(["router", "switch", "firewall", "client", "load-balancer"]);
-  });
-
-  test("adds a collapsed UML group after the existing groups with one Component stencil", () => {
-    const uml = paletteGroups.find((group) => group.id === "uml");
-    expect(uml).toBeDefined();
-    expect(uml!.name).toBe("UML");
-    expect(uml!.defaultOpen).toBe(false);
-    // The UML group is last: after the existing palette groups.
-    expect(paletteGroups[paletteGroups.length - 1]!.id).toBe("uml");
-    // One genuine insertion button; no extra dropdown family, no empty Class
-    // or Sequence entries, no placeholder diagram types.
-    expect(uml!.stencilKeys).toEqual(["component"]);
-    expect(paletteGroupStencils(uml!).map((stencil) => stencil.name)).toEqual([
-      "Component",
-    ]);
-    expect(paletteGroupStencils(uml!).map((stencil) => stencil.type)).toEqual([
-      "component",
-    ]);
-    expect(paletteGroupSectionLabel(uml!)).toBe("Component diagrams");
-    // Groups without a section label render none.
-    expect(paletteGroupSectionLabel(paletteGroups[0]!)).toBeNull();
-    const allNames = paletteGroupStencils(uml!).map((stencil) => stencil.name);
-    expect(allNames).not.toContain("Class");
-    expect(allNames).not.toContain("Sequence");
-  });
-
-  test("opens only Shapes & text by default", () => {
-    expect(createPaletteOpenState()).toEqual({
-      network: false,
-      "services-data": false,
-      "shapes-text": true,
-      uml: false,
-    });
-    expect(
-      paletteGroups.filter((group) => group.defaultOpen).map((g) => g.id),
-    ).toEqual(["shapes-text"]);
-  });
-
-  test("toggles one group without closing others or mutating prior state", () => {
-    const initial = createPaletteOpenState();
-    const networkOpen = togglePaletteGroup(initial, "network");
-    expect(initial).toEqual({
-      network: false,
-      "services-data": false,
-      "shapes-text": true,
-      uml: false,
-    });
-    expect(networkOpen).toEqual({
-      network: true,
-      "services-data": false,
-      "shapes-text": true,
-      uml: false,
-    });
-
-    const servicesAlsoOpen = togglePaletteGroup(networkOpen, "services-data");
-    expect(servicesAlsoOpen).toEqual({
-      network: true,
-      "services-data": true,
-      "shapes-text": true,
-      uml: false,
-    });
-
-    const shapesClosed = togglePaletteGroup(servicesAlsoOpen, "shapes-text");
-    expect(shapesClosed).toEqual({
-      network: true,
-      "services-data": true,
-      "shapes-text": false,
-      uml: false,
-    });
-    expect(togglePaletteGroup(shapesClosed, "shapes-text")).toEqual(
-      servicesAlsoOpen,
+  test("leaves a readable disabled catalogue and a reachable Return to canvas", () => {
+    const markup = renderPicker(true, "Editing is locked.");
+    expect(markup.match(/aria-disabled="true" tabindex="-1"/g)).toHaveLength(
+      12,
     );
+    expect(markup).toContain('role="status"');
+    expect(markup).toContain("Editing is locked.");
+    expect(markup).toMatch(/data-palette-focus="return" aria-describedby=/);
+    expect(markup).toContain("Return to canvas");
+  });
 
-    // Opening UML leaves every other group exactly as it was.
-    const umlOpen = togglePaletteGroup(shapesClosed, "uml");
-    expect(umlOpen).toEqual({
-      network: true,
-      "services-data": true,
-      "shapes-text": false,
-      uml: true,
-    });
-    expect(shapesClosed).toEqual({
-      network: true,
-      "services-data": true,
-      "shapes-text": false,
-      uml: false,
-    });
-    expect(togglePaletteGroup(umlOpen, "uml")).toEqual(shapesClosed);
+  test("reports canvas readiness before lock and differentiates lock and node limit", () => {
+    expect(
+      paletteDisabledReason({
+        canvasReady: false,
+        editingLocked: true,
+        atNodeLimit: false,
+      }),
+    ).toBe("The canvas is not ready for insertion.");
+    expect(
+      paletteDisabledReason({
+        canvasReady: true,
+        editingLocked: true,
+        atNodeLimit: true,
+      }),
+    ).toBe("Editing is locked.");
+    expect(
+      paletteDisabledReason({
+        canvasReady: true,
+        editingLocked: false,
+        atNodeLimit: true,
+      }),
+    ).toContain("500-element limit");
+    expect(
+      paletteDisabledReason({
+        canvasReady: true,
+        editingLocked: false,
+        atNodeLimit: false,
+      }),
+    ).toBeNull();
   });
 });
 
-describe("palette disclosure wiring", () => {
-  test("uses native buttons with aria-expanded and hidden collapsed panels", () => {
-    expect(componentSource).toContain("aria-expanded={open}");
-    expect(componentSource).toContain("aria-controls={panelId}");
-    expect(componentSource).toContain("hidden={!open}");
-    expect(componentSource).toContain('type="button"');
-    expect(componentSource).toContain("togglePaletteGroup(current, group.id)");
-    expect(componentSource).toContain("onClick={() => onAdd(stencil)}");
-    expect(componentSource).toContain("aria-label={`Add ${stencil.name}`}");
-    expect(componentSource).toContain("disabled={addDisabled}");
-    // The disclosure button only toggles local UI state and never adds a node.
-    const disclosureStart = componentSource.indexOf("aria-expanded={open}");
-    expect(disclosureStart).toBeGreaterThan(-1);
-    const disclosureEnd = componentSource.indexOf("</button>", disclosureStart);
-    const disclosureButton = componentSource.slice(
-      disclosureStart,
-      disclosureEnd,
-    );
-    expect(disclosureButton).toContain("aria-controls={panelId}");
-    expect(disclosureButton).toContain("setOpenGroups");
-    expect(disclosureButton).not.toContain("onAdd");
-    expect(componentSource).not.toMatch(/tabIndex/);
-  });
-
-  test("renders the UML section label without extra tab stops or graph access", () => {
-    expect(componentSource).toContain("paletteGroupSectionLabel(group)");
-    // The section label is a plain paragraph: no tab stop, no button, no
-    // insertion call, and it cannot mutate the graph.
-    const labelStart = componentSource.indexOf("paletteGroupSectionLabel");
-    expect(labelStart).toBeGreaterThan(-1);
-    expect(componentSource).not.toMatch(/tabIndex/);
-    expect(componentSource).toContain(
-      '<p className="w-full whitespace-nowrap text-helper text-text-secondary">',
-    );
-    // No placeholder diagram families are rendered anywhere in the palette.
-    expect(componentSource).not.toContain("Class");
-    expect(componentSource).not.toContain("Sequence");
-  });
-
-  test("keeps palette state and toggling outside the graph write path", () => {
-    for (const source of [paletteSource, componentSource]) {
-      expect(source).not.toContain("LiveDiagramEditor");
-      expect(source).not.toContain("enqueue");
-      expect(source).not.toContain("fetch(");
-      expect(source).not.toContain("node.create");
-      expect(source).not.toContain("controllerRef");
+describe("picker interaction policy", () => {
+  test("suppresses repeat across trigger-to-item focus and leaves native activation to click", () => {
+    for (const key of ["Enter", " "]) {
+      expect(isRepeatedPaletteActivation(key, true)).toBe(true);
+      expect(isRepeatedPaletteActivation(key, false)).toBe(false);
     }
-    expect(componentSource).toContain(
-      'import type { Stencil } from "./stencils.ts";',
+    expect(isRepeatedPaletteActivation("Tab", true)).toBe(false);
+    expect(pickerSource).toMatch(
+      /isRepeatedPaletteActivation\(event.key, event.repeat\)\) \{\s*event.preventDefault\(\)/,
     );
-    expect(componentSource).toContain("./palette.ts");
+    expect(pickerSource.match(/\bonAdd\(stencil,/g)).toHaveLength(1);
+    expect(pickerSource).toMatch(
+      /onClick=\{\(event\) => \{\s*const panel[\s\S]*!disabled &&[\s\S]*onAdd\(stencil, panel.getBoundingClientRect\(\)\)/,
+    );
   });
 
-  test("keeps the existing insertion handler and permission/limit disable wiring", () => {
-    expect(pageSource).toContain("<StencilPalette");
+  test("focuses Router first, remembers a successful item, and falls back when disabled", () => {
+    expect(paletteFocusTarget(null, false)).toBe("router");
+    expect(paletteFocusTarget("component", false)).toBe("component");
+    expect(paletteFocusTarget("component", true)).toBe("return");
+    expect(pickerSource).toMatch(
+      /onAdd\(stencil, panel.getBoundingClientRect\(\)\)[\s\S]*lastUsedRef.current = key;\s*event.currentTarget.focus\(\{\s*preventScroll: true,?\s*\}\);/,
+    );
+    expect(pickerSource).toContain("list.scrollTop +=");
+    expect(pickerSource).not.toContain("scrollIntoView");
+  });
+
+  test("uses the wrapper of both trigger and picker as the pointer boundary", () => {
+    expect(pickerSource).toMatch(
+      /return \(\s*<div\s+ref=\{rootRef\}\s+className="nokey"/,
+    );
+    expect(pickerSource).toContain("rootRef.current?.contains(target)");
+    expect(paletteOutsidePointer(true, false)).toBe("keep-open");
+  });
+
+  test("distinguishes outside controls from dismissing canvas gestures", () => {
+    expect(paletteOutsidePointer(true, false)).toBe("keep-open");
+    expect(paletteOutsidePointer(false, false)).toBe("close");
+    expect(paletteOutsidePointer(false, true)).toBe("block-gesture");
+    expect(pickerSource).toContain(
+      'target.closest("[data-canvas-tools], .react-flow__controls")',
+    );
+    expect(pickerSource).toContain(
+      'document.addEventListener("click", onClick, true)',
+    );
+    expect(pickerSource).toContain(
+      'document.addEventListener("touchstart", onTouchStart, {',
+    );
+    expect(pickerSource).toContain('className="nokey"');
+  });
+
+  test("routes Escape to the trigger, Return to the canvas, and Tab outside normally", () => {
+    expect(pickerSource).toMatch(
+      /event.key === "Escape"[\s\S]*!event.defaultPrevented[\s\S]*event.stopPropagation\(\);\s*onOpenChange\(false\);\s*triggerRef.current\?\.focus\(\{ preventScroll: true \}\)/,
+    );
+    expect(pickerSource).toMatch(/onOpenChange\(false\);\s*onReturn\(\);/);
+    expect(pageSource).toContain(
+      "onReturn={() => canvasRef.current?.focus({ preventScroll: true })}",
+    );
+    expect(pickerSource).toContain(
+      "!event.currentTarget.contains(event.relatedTarget)",
+    );
+    expect(pageSource).toContain(
+      'previewRevision !== null || inspectorSurface === "sheet" || confirmExit',
+    );
+    expect(pageSource).toContain("onPointerDown={protectPropertyDraft}");
+  });
+});
+
+describe("picker placement and editor wiring", () => {
+  const canvas = { left: 10, top: 100, right: 352, bottom: 580 };
+  const narrowPicker = { left: 10, top: 92, right: 282, bottom: 332 };
+
+  test("places the whole scaled node below a picker that spans most of a narrow canvas", () => {
+    const pane = palettePlacementPane(canvas, narrowPicker, 2);
+    expect(pane).toEqual({ left: 10, top: 340, width: 342, height: 240 });
+    expect(pane && stencilPlacement(pane, 2, 8, (point) => point)).toEqual({
+      x: 26.5,
+      y: 436,
+    });
+  });
+
+  test("can place beside the picker if there is too little space below it", () => {
+    expect(
+      palettePlacementPane(
+        { ...canvas, right: 850, bottom: 380 },
+        narrowPicker,
+        2,
+      ),
+    ).toEqual({ left: 290, top: 100, width: 560, height: 280 });
+  });
+
+  test("fails placement when neither clear region has room for a scaled node", () => {
+    expect(
+      palettePlacementPane({ ...canvas, bottom: 380 }, narrowPicker, 2),
+    ).toBeNull();
+  });
+
+  test("keeps the existing placement and single live intent with readiness and limit guards", () => {
+    const addHandler = pageSource.slice(
+      pageSource.indexOf("function handleAddStencil"),
+      pageSource.indexOf("function handlePropertyEdit"),
+    );
     expect(pageSource).toContain("onAdd={handleAddStencil}");
-    expect(pageSource).toMatch(
-      /addDisabled=\{\s*editingLocked \|\| !flow\?\.viewportInitialized \|\| atNodeLimit\s*\}/,
+    expect(addHandler).toContain("!snapshot?.canEdit");
+    expect(addHandler).toContain("!flow?.viewportInitialized");
+    expect(addHandler).toContain(
+      "stencilLimitReached(snapshot.document?.nodes.length ?? 0)",
     );
-    expect(pageSource).toContain("function handleAddStencil(stencil: Stencil)");
-    expect(pageSource).toContain(
-      "controllerRef.current.enqueue(nodeCreateIntent(node))",
-    );
-    expect(pageSource).toContain(
-      "stencilLimitReached(liveDocument?.nodes.length ?? 0)",
-    );
-    expect(pageSource).toContain("stencilPlacement(");
-    expect(pageSource).not.toContain("Object.values(stencils).map");
+    expect(addHandler).toContain("stencilPlacement(");
+    expect(addHandler).toContain("flow.screenToFlowPosition");
+    expect(addHandler).toMatch(/if \(position === null\) \{\s*return false;/);
+    expect(addHandler.match(/enqueue\(/g)).toHaveLength(1);
+    expect(addHandler).toContain("controller.enqueue(nodeCreateIntent(node))");
+    expect(pickerSource).not.toMatch(/enqueue|fitView|setViewport/);
   });
 });

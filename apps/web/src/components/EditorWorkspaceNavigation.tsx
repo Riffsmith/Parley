@@ -56,12 +56,14 @@ export function EditorWorkspaceNavigation({
   overlayHostRef,
   previewOpen = false,
   sheetBlocked = false,
+  pickerOpen = false,
   onNavigate,
 }: {
   currentWorkspaceId: string;
   overlayHostRef: RefObject<HTMLDivElement | null>;
   previewOpen?: boolean;
   sheetBlocked?: boolean;
+  pickerOpen?: boolean;
   onNavigate: (pathname: string) => void;
 }) {
   const desktop = useDesktopNavigationSurface();
@@ -90,6 +92,13 @@ export function EditorWorkspaceNavigation({
       closeNavigation("preview-open");
     }
   }, [closeNavigation, open, previewOpen]);
+
+  // Opening Add element from the keyboard also dismisses the desktop overlay.
+  useEffect(() => {
+    if (pickerOpen && open && surface === "overlay") {
+      closeNavigation("outside");
+    }
+  }, [closeNavigation, open, pickerOpen, surface]);
 
   // Never stack the navigation sheet with the inspector sheet: the inspector
   // wins a simultaneous breakpoint request and closes navigation quietly.

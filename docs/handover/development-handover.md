@@ -2,6 +2,10 @@
 
 S1 database foundation and authentication are ACCEPTED. S2A (workspace, membership and diagram backend), S2B (application shell and workspace dashboard), S2C (workspace interior, membership and diagram interfaces) and the parent S2 are ACCEPTED. S3A (authoritative validated, version-checked diagram document save API) and S3B (basic React Flow canvas with persistent editing) are ACCEPTED; the parent S3 is therefore ACCEPTED. S4A, S4B, and the parent S4 are ACCEPTED. Day 1 is complete. Day 2 is accepted. S5, S6 and S7 are accepted, including S5B, S6A, S6B, S7A and S7B. The owner passed checks 1–15. S8A (comment-thread backend), S8B (comments panel in the editor) and the parent S8 are ACCEPTED. S9A (named diagram revision backend), S9B (history panel, read-only revision preview and two-revision comparison) and the parent S9 are ACCEPTED. S10A (decision-note backend), S10B (Decisions panel and revision navigation) and the parent S10 are ACCEPTED; Day 3 (S8–S10) is accepted. The owner completed the S10 checks: the S10A focused suites passed on the owner host, the development database was verified read-only to already contain `diagram_decisions`, and the owner ran the full S10B browser checklist with owner/member profiles ("Works as expected", screenshot supplied, member-profile steps confirmed). See the [owner evidence and Git handoff](latest-session-report.md).
 
+## Post-MVP Add element picker
+
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. A compact overlay anchored to the lone Add element trigger replaces the inline group disclosures. The picker lists Network, Services & data, Shapes & text and UML, including all twelve existing stencil identities. It scrolls internally, restores the last used insertion button during an editor visit, and supports ordinary Tab, Enter and Space. Escape returns to Add element and Return to canvas focuses the canvas wrapper. A bare-canvas dismissing gesture is consumed. The picker explains readiness, lock, node limit and failed placement. The editor continues to enqueue one create intent through the live controller for each eligible activation. The accepted document bar and Inspector retain their acceptance. The inline disclosure checks are superseded and the earlier stencil identity/persistence and Workspaces checks stay pending. See the [test evidence, Firefox checklist and Git handoff](latest-session-report.md).
+
 ## Post-MVP editor document bar and canvas controls
 
 Status: `ACCEPTED`. The editor mounts its own layout within the existing authenticated workspace provider. Its document bar contains Workspaces, the guarded parent link, the diagram title and textual live/save status. Document details exposes the full title, confirmed socket version and updated timestamp from the loaded HTTP metadata. People counts distinct connected users and marks the signed-in user. Account retains server-confirmed logout, duplicate-submit protection and error Retry. The initial loading and error surfaces also offer Account.
@@ -84,6 +88,8 @@ Status: `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session adds exactly one 
 - **Handover:** the pending UML Component owner checks are recorded in [known issues](known-issues.md); the combined Git handoff for the uncommitted worktree is in the [latest report](development-handover.md#post-mvp-canvas-first-workspace-navigation-handover).
 
 ## Post-MVP add element palette groups handover
+
+Historical implementation. The Add element picker supersedes the inline disclosure UI and its focus checks. The current owner checklist carries forward mixed-diagram persistence.
 
 Status: `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session implements only the grouped "Add element" palette UX after the custom border color commit. It adds no stencil, backend, migration, realtime, revision, dependency, renderer, resize or border-color change, and it does not implement the later approved UML Component, Client or Load balancer stencils.
 
