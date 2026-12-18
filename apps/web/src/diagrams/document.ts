@@ -1,20 +1,24 @@
 import {
+  diagramEdgeDefaults,
   diagramLimits,
+  isDiagramEdgeSide,
   isShapeFill,
   type DiagramShapeFill,
   type DiagramDocument,
   type DiagramEdge,
   type DiagramEdgeArrowhead,
+  type DiagramEdgeSide,
   type DiagramNode,
   type DiagramNodeSize,
   type DiagramNodeType,
   type DiagramShapeVariant,
 } from "@parley/shared";
-import type { Edge, Node } from "@xyflow/react";
+import type { Connection, Edge, Node } from "@xyflow/react";
 import { isCanonicalHexColor } from "./borderColor.ts";
 import { isEdgeArrowhead } from "./edgeArrowheads.ts";
 import {
   isShapeVariant,
+  shapeVariantNames,
   isValidCornerRounding,
   supportsCornerRounding,
 } from "./shapeGeometry.ts";
@@ -39,6 +43,8 @@ export type ParleyNodeData = {
 export type ParleyNode = Node<ParleyNodeData, "parley">;
 
 export type ParleyEdgeData = {
+  sourceSide?: DiagramEdgeSide;
+  targetSide?: DiagramEdgeSide;
   colorToken?: string;
   startArrowhead?: DiagramEdgeArrowhead;
   endArrowhead?: DiagramEdgeArrowhead;
@@ -132,6 +138,11 @@ export function toFlowNode(node: DiagramNode): ParleyNode {
     position: { x: node.position.x, y: node.position.y },
     data,
   };
+  if (node.type === "shape") {
+    flowNode.ariaLabel = node.label.trim()
+      ? node.label
+      : shapeVariantNames[node.shape ?? "rectangle"];
+  }
   if (node.type === "shape" && node.fill === "none") {
     flowNode.style = { pointerEvents: "none" };
   }
@@ -227,10 +238,15 @@ export function setFlowEdgeColor(
 }
 
 function toFlowEdge(edge: DiagramEdge): ParleyEdge {
+  const sourceHandle = edge.sourceSide ?? diagramEdgeDefaults.sourceSide;
+  const targetHandle = edge.targetSide ?? diagramEdgeDefaults.targetSide;
   let flowEdge: ParleyEdge = {
     id: edge.id,
     source: edge.source,
     target: edge.target,
+    sourceHandle,
+    targetHandle,
+    ...(sourceHandle === targetHandle ? { type: "same-side" } : {}),
   };
   if (edge.label !== undefined) {
     flowEdge = setFlowEdgeLabel(flowEdge, edge.label);
@@ -239,16 +255,17 @@ function toFlowEdge(edge: DiagramEdge): ParleyEdge {
     flowEdge = setFlowEdgeColor(flowEdge, edge.colorToken);
   }
   const data = { ...flowEdge.data };
+  if (edge.sourceSide !== undefined) data.sourceSide = edge.sourceSide;
+  if (edge.targetSide !== undefined) data.targetSide = edge.targetSide;
   if (isEdgeArrowhead(edge.startArrowhead)) {
     data.startArrowhead = edge.startArrowhead;
   }
   if (isEdgeArrowhead(edge.endArrowhead)) {
     data.endArrowhead = edge.endArrowhead;
   }
-  if (data.startArrowhead !== undefined || data.endArrowhead !== undefined) {
-    flowEdge = withEdgeMarkers({ ...flowEdge, data });
-  }
-  return flowEdge;
+  return Object.keys(data).length > 0
+    ? withEdgeMarkers({ ...flowEdge, data })
+    : flowEdge;
 }
 
 /** Maps a stored v1 document to controlled React Flow elements. */
@@ -303,6 +320,10 @@ function toDiagramEdge(edge: ParleyEdge): DiagramEdge {
     source: edge.source,
     target: edge.target,
   };
+  if (edge.data?.sourceSide !== undefined)
+    diagramEdge.sourceSide = edge.data.sourceSide;
+  if (edge.data?.targetSide !== undefined)
+    diagramEdge.targetSide = edge.data.targetSide;
   if (typeof edge.label === "string") {
     diagramEdge.label = edge.label;
   }
@@ -336,6 +357,24 @@ export function toDocument(
     edges: edges
       .filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target))
       .map(toDiagramEdge),
+  };
+}
+
+/** Canvas handles use the stored side names, with the gesture origin as source. */
+export function edgeFromConnection(
+  connection: Connection,
+  id: string,
+): DiagramEdge | null {
+  const { source, target, sourceHandle, targetHandle } = connection;
+  if (!isDiagramEdgeSide(sourceHandle) || !isDiagramEdgeSide(targetHandle)) {
+    return null;
+  }
+  return {
+    id,
+    source,
+    target,
+    sourceSide: sourceHandle,
+    targetSide: targetHandle,
   };
 }
 
@@ -542,6 +581,12 @@ export function documentValidationMessage(
       !nodeIds.has(edge.target)
     ) {
       return "Every edge must connect two nodes in this diagram.";
+    }
+    if (
+      (edge.sourceSide !== undefined && !isDiagramEdgeSide(edge.sourceSide)) ||
+      (edge.targetSide !== undefined && !isDiagramEdgeSide(edge.targetSide))
+    ) {
+      return "Connection sides must be left or right.";
     }
     if (edge.label !== undefined && !isLabelWithinLimit(edge.label)) {
       return `Edge labels must be at most ${diagramLimits.labelMaxLength} characters.`;

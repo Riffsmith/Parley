@@ -169,6 +169,17 @@ function roundedPath(vertices: readonly ShapePoint[], radius: number): string {
   return segments.join(" ");
 }
 
+function normalizedRounding(rounding: number): number {
+  return (
+    (Number.isFinite(rounding)
+      ? Math.min(
+          diagramLimits.cornerRoundingMax,
+          Math.max(diagramLimits.cornerRoundingMin, rounding),
+        )
+      : 0) / diagramLimits.cornerRoundingMax
+  );
+}
+
 /**
  * Builds the closed SVG path for one rounded shape. The requested 0-100 scale
  * maps to the largest common corner radius the polygon allows (half of its
@@ -181,12 +192,7 @@ export function shapeOutlinePath(
   rounding: number,
 ): string {
   const vertices = polygonVertices(shape, size);
-  const clamped = Number.isFinite(rounding)
-    ? Math.min(
-        diagramLimits.cornerRoundingMax,
-        Math.max(diagramLimits.cornerRoundingMin, rounding),
-      )
-    : 0;
+  const clamped = normalizedRounding(rounding);
   if (clamped <= 0) {
     return sharpPath(vertices);
   }
@@ -194,30 +200,27 @@ export function shapeOutlinePath(
     distance(point, vertices[(index + 1) % vertices.length]!),
   );
   const maxRadius = Math.min(...edgeLengths) / 2;
-  const radius = (clamped / diagramLimits.cornerRoundingMax) * maxRadius;
+  const radius = clamped * maxRadius;
   return radius > 0 ? roundedPath(vertices, radius) : sharpPath(vertices);
 }
 
 /**
- * Connection handle anchors on the visible outline as fractions of the node
- * box. Rectangle and Diamond touch the box edge midpoints; Parallelogram
- * anchors sit on the midpoints of its slanted left and right edges.
+ * Side anchors on the outline as fractions of the node box. The midpoint of
+ * a rounded Diamond's quadratic is inset by up to one eighth of its width.
  */
 export function shapeHandlePositions(
   shape: RoundedShapeVariant,
   size: ShapeSize,
+  rounding = 0,
 ): { left: ShapePoint; right: ShapePoint } {
-  const { width } = positiveSize(size);
-  if (shape === "parallelogram") {
-    const inset = parallelogramInset(size);
-    const fraction = inset / 2 / width;
-    return {
-      left: { x: fraction, y: 0.5 },
-      right: { x: 1 - fraction, y: 0.5 },
-    };
-  }
+  const fraction =
+    shape === "parallelogram"
+      ? parallelogramInset(size) / (2 * positiveSize(size).width)
+      : shape === "diamond"
+        ? normalizedRounding(rounding) / 8
+        : 0;
   return {
-    left: { x: 0, y: 0.5 },
-    right: { x: 1, y: 0.5 },
+    left: { x: fraction, y: 0.5 },
+    right: { x: 1 - fraction, y: 0.5 },
   };
 }

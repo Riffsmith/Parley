@@ -482,6 +482,61 @@ describe("diagram nested retrieval API", () => {
     }
   });
 
+  test("parses endpoint sides on diagram edges and rejects invalid values", async () => {
+    const edge = {
+      id: "edge-1",
+      source: "node-1",
+      target: "node-2",
+      label: "Yes",
+      colorToken: "accent",
+      sourceSide: "left",
+      targetSide: "left",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: {
+              ...EMPTY_DOCUMENT,
+              version: 3,
+              nodes: DOCUMENT_WITH_ELEMENTS.nodes,
+              edges: [edge],
+            },
+          },
+        }),
+      ),
+    );
+    const valid = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.data.diagram.document.edges).toEqual([edge]);
+    }
+
+    for (const invalid of ["top", "Left", null, 1]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            diagram: {
+              ...DIAGRAM_SUMMARY,
+              version: 3,
+              document: {
+                ...EMPTY_DOCUMENT,
+                version: 3,
+                nodes: DOCUMENT_WITH_ELEMENTS.nodes,
+                edges: [{ ...edge, targetSide: invalid }],
+              },
+            },
+          }),
+        ),
+      );
+      expect((await getDiagram(WORKSPACE_ID, DIAGRAM_ID)).ok).toBe(false);
+    }
+  });
+
   test("accepts Diamond, Parallelogram and corner rounding and rejects invalid values", async () => {
     const validNodes = [
       {

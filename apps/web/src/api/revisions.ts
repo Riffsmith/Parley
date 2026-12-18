@@ -1,5 +1,6 @@
 import {
   diagramLimits,
+  isDiagramEdgeSide,
   isShapeFill,
   revisionLimits,
   type CreateRevisionRequest,
@@ -236,6 +237,14 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
       edge.endArrowhead = entry.endArrowhead as NonNullable<
         DiagramEdge["endArrowhead"]
       >;
+    }
+    for (const side of ["sourceSide", "targetSide"] as const) {
+      const selectedSide = entry[side];
+      if (selectedSide === undefined) continue;
+      if (!isDiagramEdgeSide(selectedSide)) {
+        throw new Error("Invalid revision document edge side");
+      }
+      edge[side] = selectedSide;
     }
     return edge;
   });

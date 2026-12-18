@@ -1,4 +1,5 @@
 import {
+  diagramEdgeDefaults,
   diagramLimits,
   type DiagramDocument,
   type DiagramEdge,
@@ -22,7 +23,7 @@ export type RevisionElementKind = "node" | "edge";
 export type RevisionChangeType = "added" | "removed" | "changed";
 
 export type RevisionFieldDifference = {
-  /** Stable key: node fields or edge source/target/label/color/startArrowhead/endArrowhead */
+  /** Stable comparison key for the changed field. */
   field: string;
   /** Human label for the field, for example "Start arrowhead". */
   label: string;
@@ -313,6 +314,21 @@ function diffEdge(
       before: endpointLabel(before.target, beforeNodes),
       after: endpointLabel(after.target, afterNodes),
     });
+  }
+  for (const [field, label] of [
+    ["sourceSide", "Source side"],
+    ["targetSide", "Target side"],
+  ] as const) {
+    const beforeSide = before[field] ?? diagramEdgeDefaults[field];
+    const afterSide = after[field] ?? diagramEdgeDefaults[field];
+    if (beforeSide !== afterSide) {
+      fields.push({
+        field,
+        label,
+        before: beforeSide === "left" ? "Left" : "Right",
+        after: afterSide === "left" ? "Left" : "Right",
+      });
+    }
   }
   // An absent edge label and an empty string are the same value.
   const beforeLabel = before.label ?? "";

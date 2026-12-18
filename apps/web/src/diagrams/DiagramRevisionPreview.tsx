@@ -3,11 +3,13 @@ import { X } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
+  ConnectionMode,
   Controls,
   ReactFlow,
   type NodeTypes,
 } from "@xyflow/react";
 import type { DiagramRevisionDetail } from "@parley/shared";
+import { parleyEdgeTypes } from "./ParleySameSideEdge.tsx";
 import { ParleyCanvasNode } from "./ParleyCanvasNode.tsx";
 import { toFlow, type ParleyEdge, type ParleyNode } from "./document.ts";
 import {
@@ -109,6 +111,8 @@ export function DiagramRevisionPreview({
           nodes={flow.nodes}
           edges={flow.edges}
           nodeTypes={nodeTypes}
+          edgeTypes={parleyEdgeTypes}
+          connectionMode={ConnectionMode.Loose}
           className="parley-flow"
           aria-label="Saved revision canvas"
           aria-describedby="revision-preview-help"

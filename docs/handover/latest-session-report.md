@@ -1,39 +1,38 @@
-# Basic shape layering and fill
+# Connection sides and basic shape labels
 
-Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. The session started on clean `main` at `17340a7`, aligned with `origin/main`. Rectangle, Ellipse, Diamond, Parallelogram, corner rounding, and connection endpoint arrowheads were already committed. The [prior report](https://github.com/riffsmith/Parley/blob/17340a7/docs/handover/latest-session-report.md) contains the arrowhead acceptance checklist.
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. The session started on clean `main` at `6500be2`, aligned with `origin/main`. The [shape fill report](https://github.com/riffsmith/Parley/blob/6500be2/docs/handover/latest-session-report.md) retains the preceding Firefox checklist.
 
-## Implementation evidence
+## Implementation and review
 
-- The installed React Flow stacking calculation reproduced the overlap with a 240×150 outer rectangle and a 100×50 inner rectangle ordered second. Selection elevation raised the outer rectangle's z-index from 0 to 1000. With elevation disabled, both retain their original z-index on either selection and document order determines occlusion. An outline and four selected corner controls render in a pointer-transparent viewport overlay.
-- Properties offers None and Solid for all geometric shapes. Solid opens the same preset and HEX/RGB controls as Border color. The empty interior of an unfilled shape passes pointer events through. The outline and label remain selectable, and the connection and resize handles retain their interaction. An ellipse keeps its existing CSS outline across fill changes. Rounded shapes reuse their existing SVG contour.
-- The existing JSONB document stores a validated shape-only fill setting. Omission means Solid/Default. Fill and border patch independently. Custom picker drafts and selection are local state. The HTTP readers and realtime parser preserve fill, and saved revision previews render the same field as the live canvas. Comparison shows the Fill change.
-- Read-only layering and persistence reviewers traced the installed stack and data paths. Independent integrated QA flagged the ellipse default border shade in None and a stale wrapper hit style in the local edit helper. Both were corrected. The HTTP and revision parser fixtures now exercise fill directly. Browser verification remains with the owner.
+- A single handle on each side accepts starts and drops on the live canvas. The drag origin is the source. Same-side curves turn outside both endpoint bounds and carry the existing edge labels, markers, colors and selection hit area. Legacy edges use the existing Right → Left sides and opposite-side Bézier, including distinct-handle self-loops. The handles now align with the visible outline on rounded Diamonds and the right side of polygon shapes, so those attachments can shift slightly on old diagrams.
+- The existing Save and `edge.create` paths persist the chosen sides in the JSONB document and reject any provided value outside `left` and `right`. Moving, resizing or editing an arrowhead preserves the stored sides. The read-only revision preview uses the same adapter, and comparison reports changes to Source side and Target side.
+- New Rectangle, Ellipse, Diamond and Parallelogram nodes store empty labels. Clearing Label removes visible text on the canvas and in subsequently captured revisions. The type still names an unlabeled shape to assistive technology. Explicit saved labels, including “Rectangle”, keep their text.
+- The read-only handle/interaction review verified React Flow Loose mode, drag direction, handle measurement, shape hit testing and existing keyboard support. The read-only data/realtime review traced validation and persistence in Save, socket operations and revision snapshots. Independent integrated QA reproduced clipping on staggered endpoints and an abrupt path change near alignment. Follow-up QA confirmed both fixes and identified a large Parallelogram case. QA confirmed the final curve clears the large Parallelogram by using the endpoint bounds.
 
 ## Gate
 
-The focused fill, border, Save, live-editor and revision suites passed **5 files and 67 tests**. The full gate passed on the isolated PostgreSQL database `parley_fill_test`. `pnpm test` passed **53 files and 752 tests**. `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build` and `git diff --check` passed. Vite reported the existing chunk-size notice. The database schema needed no migration.
+The focused regressions passed **18 files / 276 tests**. The full gate passed on isolated PostgreSQL database `parley_endpoints_test`. `pnpm test` passed **54 files / 770 tests**, up from 53 files / 752 tests. `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build` and `git diff --check` passed. Vite reported the existing chunk-size notice. Firefox verification remains with the owner.
 
 ## Owner Firefox pass
 
-Open a disposable diagram named **Shape fill check** at `/workspaces/<workspaceId>/diagrams/<diagramId>`. Add a member through the workspace and open the same diagram in a second signed-in Firefox profile.
+Open a disposable diagram named **Connection sides check** at `/workspaces/<workspaceId>/diagrams/<diagramId>`. Open the same diagram in a second signed-in profile with workspace membership.
 
-1. Insert a Rectangle labeled **Outer** and resize it to roughly 280×180. Insert a second Rectangle labeled **Inner** and place it fully inside, away from the outer label. Click an exposed area of Outer. Inner should stay visible while Outer's outline and corner handles appear. Select Inner and confirm the order stays the same. To check intentional occlusion, briefly move a newly added opaque rectangle over Inner and confirm it covers Inner. Delete this temporary rectangle.
-2. Select Outer and use **Inspector → Properties → Fill → None**. Drag Inner within the empty interior. Select Outer by its border and resize it from a corner, keeping Inner inside. The canvas should show through the empty area and Outer's outline and label should remain visible.
-3. Give Outer an **Amber** Border color and set Corner rounding to 40. In **Inspector → History**, save **Before** with Outer unfilled. Switch Outer to **Solid**, choose **Fill color → Custom color…**, enter `#12A4D9` (RGB `18, 164, 217`) and select **Apply**. Confirm Amber still outlines the shape and the rounded corners stay visible. Save **After**.
-4. Verify the second profile shows the custom fill, Amber border, and final inner position. Reload and confirm they persist. Preview **Before** and **After** in History and compare them. The previews should show the captured transparent and blue interiors, and comparison should list Fill. If anything differs, share a screenshot of the affected state and note which profile showed it.
+1. Add a Rectangle, Ellipse, Diamond and Parallelogram. Confirm all four are visibly blank. Spread them out vertically. Set the Rectangle to **Fill → None** and give the Diamond some **Corner rounding**.
+2. Drag Rectangle Left → Ellipse Left, Diamond Right → Parallelogram Right, then Parallelogram Right → Ellipse Left. Each line should attach at the handles you chose. The first two curves should turn out from the shapes where there is room.
+3. Select the first line and set **Properties → End → Arrow**. Confirm the arrow points into the Ellipse's Left handle. Move the Ellipse across the Rectangle and resize it. The lines and arrow should stay on their chosen sides. Check the second profile, reload and check again.
+4. Enter **Rectangle** in the Rectangle's Label and press Enter. Confirm it appears, then clear the field and press Enter. Check that the Rectangle is blank in both profiles and after reload. In **History**, save and preview a revision. Expect the same attachment sides, arrow and blank shapes. If something differs, share a screenshot and the failing step.
 
-Same-side connections are the next chunk.
+Bend points are the next chunk.
 
 ## Git handoff
 
-Final branch `main`, remote `origin` (`git@github.com-personal:riffsmith/Parley.git`). The starting index and worktree were clean. The index is empty. All 30 changed paths below belong to this slice and there are no mixed files. The owner controls staging, committing and pushing.
+The branch is `main` and `origin` is `git@github.com-personal:riffsmith/Parley.git`. The starting index and worktree were clean. The index is empty. All 31 paths below belong to this session, with no mixed files.
 
 ```sh
 git status --short --branch
 git diff --check
 git diff
 git add -- \
-  apps/api/src/diagrams/operations.ts \
   apps/api/src/diagrams/validation.ts \
   apps/api/test/diagrams-save.integration.test.ts \
   apps/api/test/live-editor.integration.test.ts \
@@ -42,21 +41,23 @@ git add -- \
   apps/web/src/api/diagrams.ts \
   apps/web/src/api/revisions.test.ts \
   apps/web/src/api/revisions.ts \
-  apps/web/src/diagrams/DiagramProperties.tsx \
+  apps/web/src/diagrams/DiagramRevisionPreview.tsx \
   apps/web/src/diagrams/ParleyCanvasNode.tsx \
-  apps/web/src/diagrams/borderColor.test.ts \
+  apps/web/src/diagrams/ParleySameSideEdge.tsx \
   apps/web/src/diagrams/document.ts \
-  apps/web/src/diagrams/intents.ts \
-  apps/web/src/diagrams/properties.ts \
+  apps/web/src/diagrams/edgeSides.test.ts \
+  apps/web/src/diagrams/palette.test.ts \
   apps/web/src/diagrams/revisionComparison.ts \
-  apps/web/src/diagrams/shapeFill.test.ts \
+  apps/web/src/diagrams/shapeGeometry.test.ts \
+  apps/web/src/diagrams/shapeGeometry.ts \
+  apps/web/src/diagrams/stencils.test.ts \
+  apps/web/src/diagrams/stencils.ts \
   apps/web/src/pages/DiagramEditorPage.tsx \
   apps/web/src/realtime/messages.ts \
-  apps/web/src/realtime/model.ts \
-  apps/web/src/styles/index.css \
   docs/architecture/diagram-document.md \
   docs/architecture/realtime-protocol.md \
   docs/decisions/diagram-engine.md \
+  docs/design/interaction-specifications.md \
   docs/handover/development-handover.md \
   docs/handover/known-issues.md \
   docs/handover/latest-session-report.md \
@@ -65,6 +66,6 @@ git add -- \
   packages/shared/src/index.ts
 git diff --cached --check
 git diff --cached
-git commit -m "Keep shapes in order and add fill controls"
+git commit -m "Choose connection sides and start shapes without labels"
 git push origin main
 ```

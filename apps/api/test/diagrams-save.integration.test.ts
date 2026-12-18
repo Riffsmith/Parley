@@ -1500,6 +1500,70 @@ describe("committed diagram operations", () => {
     ).toEqual(row.document);
   });
 
+  test("saves endpoint choices and empty labels while preserving an explicit shape name", async () => {
+    const { workspace, owner, start, apply, read } = await fixture();
+    const shape: DiagramNode = {
+      id: "shape",
+      type: "shape",
+      shape: "rectangle",
+      position: { x: 10, y: 10 },
+      label: "",
+    };
+    const legacy = start.document.edges[0]!;
+    const left: DiagramEdge = {
+      ...legacy,
+      id: "left",
+      sourceSide: "left",
+      targetSide: "left",
+      endArrowhead: "arrow",
+    };
+    const right: DiagramEdge = {
+      ...legacy,
+      id: "right",
+      sourceSide: "right",
+      targetSide: "right",
+    };
+    const document = {
+      ...start.document,
+      edges: [legacy, left, right],
+      nodes: [
+        ...start.document.nodes,
+        shape,
+        { ...shape, id: "named", label: "Rectangle" },
+      ],
+    };
+    const response = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      document,
+    );
+    expect(response.statusCode).toBe(200);
+    const saved = (await read()).document;
+    expect(saved).toEqual({ ...document, version: start.version + 1 });
+
+    for (const field of ["sourceSide", "targetSide"] as const) {
+      for (const invalid of ["top", "Left", null, 1]) {
+        const edge = { ...left, [field]: invalid };
+        const rejected = await saveDiagram(
+          owner.cookie,
+          workspace.id,
+          start.id,
+          { ...saved, edges: [edge] },
+        );
+        expect(rejected.statusCode).toBe(400);
+        await expect(
+          apply({
+            opId: "invalid-side",
+            kind: "edge.create",
+            payload: { edge: { ...edge, id: "new" } },
+          }),
+        ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+      }
+    }
+    expect((await read()).document).toEqual(saved);
+  });
+
   test("round-trips shape fill and rejects invalid or non-shape fill", async () => {
     const { workspace, owner, start, apply, read } = await fixture();
     const nodes: DiagramNode[] = [

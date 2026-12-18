@@ -1,12 +1,16 @@
 # Development handover
 
+## Connection sides and basic shape labels
+
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session started with a clean `main` at `6500be2`, aligned with `origin/main`. Both left and right handles accept a new connection start or drop. The stored endpoint sides survive moves, resize, arrowhead edits, save/reload and revision capture. Existing edges use their Right → Left defaults. New basic shapes have empty labels, and clearing a basic-shape label removes the canvas text. See the [gate results, Firefox pass and Git handoff](latest-session-report.md). Bend points are the next chunk.
+
 ## Basic shape layering and fill
 
 Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. Initial Git state was clean `main` at `17340a7`, aligned with `origin/main`. That commit already includes Rectangle, Ellipse, Diamond, Parallelogram, corner rounding and connection arrowheads.
 
 React Flow selection elevation changed the selected node's z-index from 0 to 1000. The live canvas now uses node document order for occlusion, with a viewport overlay for selected shape outlines and corner resize controls. None leaves the interior transparent and passes pointer events through the empty area. The visible outline and label provide selection targets. Solid offers the border presets and the shared HEX/RGB picker. The existing theme panel color remains the default when fill is absent.
 
-Fill is shape-only and travels as one independent `node.patch` field or through full Save in the existing JSONB document. Revisions retain the captured value and comparison reports Fill. See the [latest report](latest-session-report.md) for gate results, the owner Firefox pass and Git handoff. Same-side connections are the next chunk.
+Fill is shape-only and travels as one independent `node.patch` field or through full Save in the existing JSONB document. Revisions retain the captured value and comparison reports Fill. See the [shape fill report](https://github.com/riffsmith/Parley/blob/6500be2/docs/handover/latest-session-report.md) for gate results and the owner Firefox pass.
 
 S1 database foundation and authentication are ACCEPTED. S2A (workspace, membership and diagram backend), S2B (application shell and workspace dashboard), S2C (workspace interior, membership and diagram interfaces) and the parent S2 are ACCEPTED. S3A (authoritative validated, version-checked diagram document save API) and S3B (basic React Flow canvas with persistent editing) are ACCEPTED; the parent S3 is therefore ACCEPTED. S4A, S4B, and the parent S4 are ACCEPTED. Day 1 is complete. Day 2 is accepted. S5, S6 and S7 are accepted, including S5B, S6A, S6B, S7A and S7B. The owner passed checks 1–15. S8A (comment-thread backend), S8B (comments panel in the editor) and the parent S8 are ACCEPTED. S9A (named diagram revision backend), S9B (history panel, read-only revision preview and two-revision comparison) and the parent S9 are ACCEPTED. S10A (decision-note backend), S10B (Decisions panel and revision navigation) and the parent S10 are ACCEPTED; Day 3 (S8–S10) is accepted. The owner completed the S10 checks: the S10A focused suites passed on the owner host, the development database was verified read-only to already contain `diagram_decisions`, and the owner ran the full S10B browser checklist with owner/member profiles ("Works as expected", screenshot supplied, member-profile steps confirmed). See the [owner evidence and Git handoff](latest-session-report.md).
 

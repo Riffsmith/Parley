@@ -1,5 +1,6 @@
 import {
   diagramLimits,
+  isDiagramEdgeSide,
   isShapeFill,
   type CreateDiagramRequest,
   type DiagramDetail,
@@ -154,6 +155,14 @@ function parseDiagramEdge(value: unknown): DiagramEdge {
       throw new Error("Invalid diagram edge end arrowhead");
     }
     edge.endArrowhead = value.endArrowhead;
+  }
+  for (const side of ["sourceSide", "targetSide"] as const) {
+    const selectedSide = value[side];
+    if (selectedSide === undefined) continue;
+    if (!isDiagramEdgeSide(selectedSide)) {
+      throw new Error("Invalid diagram edge side");
+    }
+    edge[side] = selectedSide;
   }
   return edge;
 }

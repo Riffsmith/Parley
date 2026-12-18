@@ -115,6 +115,8 @@ Omitted patch fields stay as they were. `colorToken: null` clears an optional co
 
 Shape-only `node.patch` accepts `fill` as `"none"`, a known fill preset, a canonical uppercase opaque `#RRGGBB`, or `null` to remove the setting and restore Solid/Default. A Fill change merges under the same write lock as border and geometry edits and preserves every omitted field. See the [diagram document contract](diagram-document.md).
 
+When present, `edge.create` carries `sourceSide` and `targetSide` as `"left"` or `"right"`. The canonical operation and snapshots retain the chosen sides. Sides are outside the `edge.patch` field set, so later label, color and arrowhead edits preserve them. Empty basic-shape labels use the existing `node.create` or `node.patch` label field and remain empty through synchronization.
+
 The durable receipt contains the canonical operation and its accepted version. Object key order does not affect replay equality. Access is checked before receipt lookup. Exact replays return the original version and operation with a replay indicator, even if subsequent edits removed the target. The canonical delete operation implies the same incident-edge cleanup on peers. The transport acknowledges a replay without broadcasting it again.
 
 ## Editor integration (S6B)

@@ -124,9 +124,16 @@ describe("shape variants", () => {
     const handles = shapeHandlePositions("parallelogram", size);
     expect(handles.left).toEqual({ x: inset / 2 / 200, y: 0.5 });
     expect(handles.right).toEqual({ x: 1 - inset / 2 / 200, y: 0.5 });
-    expect(nodeSource).toContain("shapeHandlePositions");
-    expect(nodeSource).toContain("handles.left.x * 100");
-    expect(nodeSource).toContain("handles.right.x * 100");
+    expect(shapeHandlePositions("diamond", size, 100)).toEqual({
+      left: { x: 0.125, y: 0.5 },
+      right: { x: 0.875, y: 0.5 },
+    });
+    expect(
+      shapeHandlePositions("diamond", { width: 320, height: 60 }, 40),
+    ).toEqual({
+      left: { x: 0.05, y: 0.5 },
+      right: { x: 0.95, y: 0.5 },
+    });
   });
 
   test("validates rounding support and stored values", () => {
@@ -194,13 +201,13 @@ describe("shape variant persistence and switching", () => {
   test("creates both variants from the palette with shape defaults", () => {
     expect(
       createStencilNode(stencils.diamond, { x: 1, y: 2 }, "n1"),
-    ).toMatchObject({ type: "shape", shape: "diamond", label: "Diamond" });
+    ).toMatchObject({ type: "shape", shape: "diamond", label: "" });
     expect(
       createStencilNode(stencils.parallelogram, { x: 1, y: 2 }, "n2"),
     ).toMatchObject({
       type: "shape",
       shape: "parallelogram",
-      label: "Parallelogram",
+      label: "",
     });
   });
 

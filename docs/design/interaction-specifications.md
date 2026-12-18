@@ -2,6 +2,8 @@
 
 These behaviours implement the approved [requirements](../product/requirements.md); they are not implemented in Session 0. Technical acceptance is governed by [API contracts](../architecture/api-contracts.md) and [realtime protocol](../architecture/realtime-protocol.md).
 
+**Current connection and shape behavior.** Draw from either side handle to either side handle. The drag origin sets the source and the drop sets the target. The selected sides travel with the connection when nodes move or resize. Rectangle, Ellipse, Diamond and Parallelogram start visibly blank. Use Properties → Label to add or clear visible text. Shape names remain in the picker and inspector.
+
 ## Authentication and navigation
 
 Registration and login validate required fields before submission, then display server validation without discarding user input. Pending submission disables duplicate submits and shows a spinner while retaining the action label, following the [component state rule](design-system.md). Never reveal whether a login email exists. Logout waits for session invalidation, clears local protected state and returns to login; failure remains visible with retry. Workspace/diagram creation keeps its dialog open on failure and navigates only after successful creation.

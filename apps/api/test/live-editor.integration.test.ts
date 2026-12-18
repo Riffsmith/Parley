@@ -1322,6 +1322,73 @@ describe("live editor controller against the real S5B server", () => {
     );
   });
 
+  test("two clients sync every side pair, a move and resize, an arrowhead, and a cleared shape label", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const first = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const second = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(first, second);
+    first.start();
+    second.start();
+    await Promise.all([waitForReady(first, 2), waitForReady(second, 2)]);
+
+    const [shape, target] = start.document.nodes;
+    const edges: DiagramEdge[] = [];
+    for (const sourceSide of ["left", "right"] as const) {
+      for (const targetSide of ["left", "right"] as const) {
+        edges.push({
+          id: `${sourceSide}-${targetSide}`,
+          source: shape!.id,
+          target: target!.id,
+          sourceSide,
+          targetSide,
+        });
+      }
+    }
+    first.enqueueAll(edges.map(edgeCreateIntent));
+    const joined = await waitForReady(second, 6);
+    expect(joined.confirmed!.document.edges).toEqual([
+      ...start.document.edges,
+      ...edges,
+    ]);
+
+    const firstEdge = joined.confirmed!.document.edges.find(
+      (edge) => edge.id === "left-left",
+    )!;
+    const position = { x: 800, y: 220 };
+    const size = { width: 230, height: 120 };
+    second.enqueueAll([
+      edgePropertyIntent(firstEdge, { field: "endArrowhead", value: "arrow" })!,
+      ...moveIntents([shape!], new Map([[shape!.id, position]])),
+      { kind: "node.patch", payload: { id: shape!.id, changes: { size } } },
+      nodePropertyIntent(shape!, { field: "label", value: "" })!,
+    ]);
+    const [firstFinal, secondFinal] = await Promise.all([
+      waitForReady(first, 10),
+      waitForReady(second, 10),
+    ]);
+    const final = firstFinal.confirmed!.document;
+    expect(secondFinal.confirmed!.document).toEqual(final);
+    expect(final.nodes[0]).toEqual({ ...shape, position, size, label: "" });
+    expect(final.edges).toEqual([
+      ...start.document.edges,
+      { ...edges[0], endArrowhead: "arrow" },
+      ...edges.slice(1),
+    ]);
+    expect(
+      (await readDiagram(owner.cookie, workspace.id, start.id)).document,
+    ).toEqual(final);
+  });
+
   test("two clients merge fill and border edits from the same base version", async () => {
     const { owner, member, workspace, start } = await fixture();
     const first = createEditor(

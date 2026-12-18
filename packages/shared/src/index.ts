@@ -179,12 +179,25 @@ export type DiagramNode = {
   fill?: DiagramShapeFill;
 };
 
+export type DiagramEdgeSide = "left" | "right";
+
+export function isDiagramEdgeSide(value: unknown): value is DiagramEdgeSide {
+  return value === "left" || value === "right";
+}
+
+export const diagramEdgeDefaults = {
+  sourceSide: "right",
+  targetSide: "left",
+} as const satisfies Record<"sourceSide" | "targetSide", DiagramEdgeSide>;
+
 export type DiagramEdgeArrowhead = "none" | "arrow";
 
 export type DiagramEdge = {
   id: string;
   source: string;
   target: string;
+  sourceSide?: DiagramEdgeSide;
+  targetSide?: DiagramEdgeSide;
   label?: string;
   /** Preset color token only; connections do not accept custom colors. */
   colorToken?: string;

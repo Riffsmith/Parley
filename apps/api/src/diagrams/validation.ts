@@ -1,6 +1,7 @@
 import type {
   DiagramDocument,
   DiagramEdge,
+  DiagramEdgeSide,
   DiagramNode,
   DiagramNodeType,
   DiagramOperation,
@@ -72,6 +73,10 @@ function isValidCornerRounding(value: unknown): value is number {
     value >= DIAGRAM_CORNER_ROUNDING_MIN &&
     value <= DIAGRAM_CORNER_ROUNDING_MAX
   );
+}
+
+function isDiagramEdgeSide(value: unknown): value is DiagramEdgeSide {
+  return value === "left" || value === "right";
 }
 
 function isValidEdgeArrowhead(value: unknown): value is "none" | "arrow" {
@@ -383,6 +388,8 @@ function validateEdgeEntry(
       "id",
       "source",
       "target",
+      "sourceSide",
+      "targetSide",
       "label",
       "colorToken",
       "startArrowhead",
@@ -432,6 +439,13 @@ function validateEdgeEntry(
       ok = false;
     }
   }
+  for (const side of ["sourceSide", "targetSide"] as const) {
+    if (entry[side] !== undefined && !isDiagramEdgeSide(entry[side])) {
+      fieldErrors[`${path}.${side}`] =
+        "Connection sides must be left or right.";
+      ok = false;
+    }
+  }
   if (!ok) {
     return null;
   }
@@ -441,6 +455,11 @@ function validateEdgeEntry(
     source: entry.source as string,
     target: entry.target as string,
   };
+  for (const side of ["sourceSide", "targetSide"] as const) {
+    if (isDiagramEdgeSide(entry[side])) {
+      edge[side] = entry[side];
+    }
+  }
   if (entry.label !== undefined) {
     edge.label = entry.label as string;
   }

@@ -1620,6 +1620,58 @@ describe("named diagram revisions (S9A)", () => {
     ).toEqual(after);
   });
 
+  test("revisions capture endpoint sides and keep a cleared shape label in its own snapshot", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const capture = async (name: string) => {
+      const response = await captureRevision(
+        owner.cookie,
+        workspace.id,
+        diagram.id,
+        { name },
+      );
+      expect(response.statusCode).toBe(201);
+      return response.json<{ revision: DiagramRevisionDetail }>().revision;
+    };
+    const before = await capture("Before endpoint choices");
+    const original = before.document;
+    const edges = original.edges.map((edge) => ({
+      ...edge,
+      sourceSide: "left" as const,
+      targetSide: "left" as const,
+      endArrowhead: "arrow" as const,
+    }));
+    const nodes = original.nodes.map((node) =>
+      node.type === "shape" ? { ...node, label: "" } : node,
+    );
+    const response = await saveDiagram(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      { ...original, edges, nodes },
+    );
+    expect(response.statusCode).toBe(200);
+    const after = await capture("After endpoint choices");
+    expect(after.document).toEqual({
+      ...original,
+      version: original.version + 1,
+      nodes,
+      edges,
+    });
+
+    for (const revision of [before, after]) {
+      const detail = await getRevision(
+        member.cookie,
+        workspace.id,
+        diagram.id,
+        revision.id,
+      );
+      expect(detail.statusCode).toBe(200);
+      expect(
+        detail.json<{ revision: DiagramRevisionDetail }>().revision,
+      ).toEqual(revision);
+    }
+  });
+
   test("saved revisions retain legacy and captured fill after a later edit", async () => {
     const { owner, member, workspace, diagram } = await collaboratorFixture();
     const capture = async (name: string) => {

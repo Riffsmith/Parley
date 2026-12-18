@@ -11,6 +11,7 @@ import { AlertTriangle, ArrowLeft, PanelRight, Trash2, X } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
+  ConnectionMode,
   Controls,
   ReactFlow,
   applyEdgeChanges,
@@ -46,6 +47,7 @@ import { DiagramDecisions } from "../diagrams/DiagramDecisions.tsx";
 import { DiagramHistory } from "../diagrams/DiagramHistory.tsx";
 import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { DiagramRevisionPreview } from "../diagrams/DiagramRevisionPreview.tsx";
+import { parleyEdgeTypes } from "../diagrams/ParleySameSideEdge.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
 import { StencilPalette } from "../diagrams/StencilPalette.tsx";
 import {
@@ -56,6 +58,7 @@ import { nodeResizeIntent, type NodeGeometry } from "../diagrams/nodeResize.ts";
 import { NodeResizeContext } from "../diagrams/nodeResizeContext.ts";
 import {
   createEdgeId,
+  edgeFromConnection,
   createNodeId,
   toFlow,
   type FlowDiagram,
@@ -1189,12 +1192,8 @@ export function DiagramEditorPage({
     if (!canEdit || !controllerRef.current) {
       return;
     }
-    const edge = {
-      id: createEdgeId(),
-      source: connection.source,
-      target: connection.target,
-    };
-    controllerRef.current.enqueue(edgeCreateIntent(edge));
+    const edge = edgeFromConnection(connection, createEdgeId());
+    if (edge) controllerRef.current.enqueue(edgeCreateIntent(edge));
   }
 
   function handleNodeDragStop(
@@ -1860,6 +1859,8 @@ export function DiagramEditorPage({
                   edges={presentedEdges}
                   onSelectionChange={handlePresenceSelection}
                   nodeTypes={nodeTypes}
+                  edgeTypes={parleyEdgeTypes}
+                  connectionMode={ConnectionMode.Loose}
                   onNodesChange={handleNodesChange}
                   onEdgesChange={handleEdgesChange}
                   onConnect={handleConnect}
@@ -1945,9 +1946,9 @@ export function DiagramEditorPage({
                   onPointerDown={protectPropertyDraft}
                 >
                   <p>
-                    Drag to move or drag a node corner to resize. Drag from a
-                    node handle to connect. Select an element and press Delete
-                    to remove it or F2 to edit its properties.
+                    Drag to move or drag a node corner to resize. Drag between
+                    handles on either side of a node to connect. Select an
+                    element and press Delete to remove it or F2 for properties.
                   </p>
                 </EditorDisclosure>
               </div>

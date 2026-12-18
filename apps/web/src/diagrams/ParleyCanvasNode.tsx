@@ -1,10 +1,11 @@
-import { memo, useContext } from "react";
+import { memo, useContext, useEffect } from "react";
 import {
   Handle,
   NodeResizeControl,
   Position,
   ResizeControlVariant,
   ViewportPortal,
+  useUpdateNodeInternals,
   type ControlPosition,
   type NodeProps,
 } from "@xyflow/react";
@@ -48,6 +49,7 @@ const outlineHitTarget = {
 export const ParleyCanvasNode = memo(function ParleyCanvasNode({
   id,
   data,
+  isConnectable,
   selected,
   positionAbsoluteX,
   positionAbsoluteY,
@@ -76,16 +78,19 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
     width: stencilNodeWidth,
     height: stencilNodeMinHeight,
   };
+  const rounding = cornerRoundingForNode(shapeVariant, data.cornerRounding);
   const outlinePath = roundedShape
-    ? shapeOutlinePath(
-        roundedShape,
-        size,
-        cornerRoundingForNode(roundedShape, data.cornerRounding),
-      )
+    ? shapeOutlinePath(roundedShape, size, rounding)
     : null;
   const handles = roundedShape
-    ? shapeHandlePositions(roundedShape, size)
+    ? shapeHandlePositions(roundedShape, size, rounding)
     : null;
+  const leftAnchor = handles?.left.x ?? 0;
+  const rightInset = 1 - (handles?.right.x ?? 1);
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, leftAnchor, rightInset, updateNodeInternals]);
   const shapePadding =
     roundedShape === "diamond"
       ? "px-[18%] py-2"
@@ -182,16 +187,13 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
         </svg>
       ) : null}
       <Handle
-        type="target"
+        id="left"
+        type="source"
         position={Position.Left}
-        style={
-          handles
-            ? {
-                left: `${handles.left.x * 100}%`,
-                top: `${handles.left.y * 100}%`,
-              }
-            : undefined
-        }
+        isConnectable={isConnectable}
+        isConnectableStart={isConnectable}
+        isConnectableEnd={isConnectable}
+        style={{ left: `${leftAnchor * 100}%` }}
       />
       {!isText && !isShape ? (
         <stencil.icon
@@ -199,35 +201,34 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
           className="h-6 w-6 shrink-0 text-text-secondary"
         />
       ) : null}
-      <div
-        className={
-          isShape || isText
-            ? "relative min-w-0 overflow-hidden text-center"
-            : "min-w-0 flex-1 overflow-hidden"
-        }
-      >
-        <span
-          className={`block whitespace-pre-wrap break-words text-body font-medium leading-5 text-text-primary ${unfilled ? "parley-unfilled-shape-label" : ""}`}
+      {(!isShape || data.label !== "") && (
+        <div
+          className={
+            isShape || isText
+              ? "relative min-w-0 overflow-hidden text-center"
+              : "min-w-0 flex-1 overflow-hidden"
+          }
         >
-          {data.label || stencil.name}
-        </span>
-        {!isShape && !isText && data.label && data.label !== stencil.name ? (
-          <span className="block text-helper text-text-secondary">
-            {stencil.name}
+          <span
+            className={`block whitespace-pre-wrap break-words text-body font-medium leading-5 text-text-primary ${unfilled ? "parley-unfilled-shape-label" : ""}`}
+          >
+            {isShape ? data.label : data.label || stencil.name}
           </span>
-        ) : null}
-      </div>
+          {!isShape && !isText && data.label && data.label !== stencil.name ? (
+            <span className="block text-helper text-text-secondary">
+              {stencil.name}
+            </span>
+          ) : null}
+        </div>
+      )}
       <Handle
+        id="right"
         type="source"
         position={Position.Right}
-        style={
-          handles
-            ? {
-                left: `${handles.right.x * 100}%`,
-                top: `${handles.right.y * 100}%`,
-              }
-            : undefined
-        }
+        isConnectable={isConnectable}
+        isConnectableStart={isConnectable}
+        isConnectableEnd={isConnectable}
+        style={{ right: `${rightInset * 100}%` }}
       />
       {selected && isShape ? (
         <ViewportPortal>

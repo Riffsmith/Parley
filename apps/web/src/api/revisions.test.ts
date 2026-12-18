@@ -586,6 +586,52 @@ describe("revision detail API", () => {
     }
   });
 
+  test("parses endpoint sides in revisions and rejects invalid values", async () => {
+    const arrowDocument: DiagramDocument = {
+      ...DOCUMENT,
+      edges: [
+        {
+          ...DOCUMENT.edges[0]!,
+          sourceSide: "left",
+          targetSide: "left",
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ revision: { ...DETAIL, document: arrowDocument } }),
+      ),
+    );
+    expect(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID)).toEqual({
+      ok: true,
+      data: { revision: { ...DETAIL, document: arrowDocument } },
+    });
+
+    for (const invalid of ["top", "Left", null, 1]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            revision: {
+              ...DETAIL,
+              document: {
+                ...DOCUMENT,
+                edges: [
+                  {
+                    ...DOCUMENT.edges[0]!,
+                    targetSide: invalid as never,
+                  },
+                ],
+              },
+            },
+          }),
+        ),
+      );
+      invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
+    }
+  });
+
   test("rejects a revision with a different revision id", async () => {
     vi.stubGlobal(
       "fetch",

@@ -110,7 +110,10 @@ describe("picker catalogue and disclosure", () => {
     const keys = paletteGroups.flatMap((group) => group.stencilKeys);
     expect(new Set(keys)).toEqual(new Set(Object.keys(stencils)));
     for (const key of keys) {
-      expect(stencils[key].name).toBe(stencils[key].defaultLabel);
+      const stencil = stencils[key];
+      expect(stencil.defaultLabel).toBe(
+        stencil.type === "shape" ? "" : stencil.name,
+      );
     }
   });
 

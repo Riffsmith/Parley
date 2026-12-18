@@ -1,5 +1,6 @@
 import {
   authLimits,
+  isDiagramEdgeSide,
   isShapeFill,
   diagramLimits,
   type Participant,
@@ -235,6 +236,8 @@ function parseEdge(value: unknown): DiagramEdge | null {
       "id",
       "source",
       "target",
+      "sourceSide",
+      "targetSide",
       "label",
       "colorToken",
       "startArrowhead",
@@ -278,6 +281,14 @@ function parseEdge(value: unknown): DiagramEdge | null {
       return null;
     }
     edge.endArrowhead = value.endArrowhead;
+  }
+  for (const side of ["sourceSide", "targetSide"] as const) {
+    const selectedSide = value[side];
+    if (selectedSide === undefined) continue;
+    if (!isDiagramEdgeSide(selectedSide)) {
+      return null;
+    }
+    edge[side] = selectedSide;
   }
   return edge;
 }
