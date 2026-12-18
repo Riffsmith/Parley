@@ -1417,4 +1417,206 @@ describe("named diagram revisions (S9A)", () => {
       (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
     ).toEqual(after);
   });
+
+  test("saved revision snapshots keep Diamond, Parallelogram and rounding while older snapshots stay unchanged", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const beforeResponse = await captureRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "Before corners" },
+    );
+    expect(beforeResponse.statusCode).toBe(201);
+    const before = (
+      beforeResponse.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(before.document.nodes[0]).toMatchObject({ shape: "rectangle" });
+    expect("cornerRounding" in before.document.nodes[0]!).toBe(false);
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "diamond-corners",
+      kind: "node.patch",
+      payload: {
+        id: "node-core",
+        changes: { shape: "diamond", cornerRounding: 50 },
+      },
+    });
+    await apply({
+      opId: "parallelogram-input",
+      kind: "node.create",
+      payload: {
+        node: {
+          id: "node-input",
+          type: "shape",
+          shape: "parallelogram",
+          position: { x: 320, y: 0 },
+          label: "Input",
+          cornerRounding: 25,
+        },
+      },
+    });
+
+    const afterResponse = await captureRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "After corners" },
+    );
+    expect(afterResponse.statusCode).toBe(201);
+    const after = (afterResponse.json() as { revision: DiagramRevisionDetail })
+      .revision;
+    expect(after.sourceVersion).toBe(4);
+    expect(
+      after.document.nodes.find((node) => node.id === "node-core"),
+    ).toMatchObject({
+      shape: "diamond",
+      cornerRounding: 50,
+    });
+    expect(
+      after.document.nodes.find((node) => node.id === "node-input"),
+    ).toMatchObject({
+      shape: "parallelogram",
+      cornerRounding: 25,
+    });
+
+    // A later rounding edit leaves both saved snapshots unchanged; the older
+    // revision still renders the original rectangle without rounding.
+    await apply({
+      opId: "round-more",
+      kind: "node.patch",
+      payload: { id: "node-core", changes: { cornerRounding: 90 } },
+    });
+    const beforeDetail = await getRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      before.id,
+    );
+    expect(beforeDetail.statusCode).toBe(200);
+    const beforeAfterwards = (
+      beforeDetail.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(beforeAfterwards).toEqual(before);
+    expect(beforeAfterwards.document.nodes[0]).toMatchObject({
+      shape: "rectangle",
+    });
+    expect("cornerRounding" in beforeAfterwards.document.nodes[0]!).toBe(false);
+    const afterDetail = await getRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      after.id,
+    );
+    expect(
+      (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
+    ).toEqual(after);
+  });
+
+  test("saved revision snapshots keep connection arrowheads while older snapshots stay unchanged", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const beforeResponse = await captureRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "Before arrows" },
+    );
+    expect(beforeResponse.statusCode).toBe(201);
+    const before = (
+      beforeResponse.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    const originalEdge = before.document.edges[0]!;
+    expect("startArrowhead" in originalEdge).toBe(false);
+    expect("endArrowhead" in originalEdge).toBe(false);
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "start-arrow",
+      kind: "edge.patch",
+      payload: {
+        id: originalEdge.id,
+        changes: { startArrowhead: "arrow" },
+      },
+    });
+    await apply({
+      opId: "end-arrow",
+      kind: "edge.patch",
+      payload: {
+        id: originalEdge.id,
+        changes: { endArrowhead: "arrow" },
+      },
+    });
+
+    const afterResponse = await captureRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "After arrows" },
+    );
+    expect(afterResponse.statusCode).toBe(201);
+    const after = (afterResponse.json() as { revision: DiagramRevisionDetail })
+      .revision;
+    expect(after.sourceVersion).toBe(4);
+    expect(after.document.edges[0]).toEqual({
+      ...originalEdge,
+      startArrowhead: "arrow",
+      endArrowhead: "arrow",
+    });
+
+    await apply({
+      opId: "recolor-and-clear-start",
+      kind: "edge.patch",
+      payload: {
+        id: originalEdge.id,
+        changes: { colorToken: "accent", startArrowhead: null },
+      },
+    });
+    const live = await readDiagramRow(diagram.id);
+    expect(live.version).toBe(5);
+    expect(live.document.edges[0]).toEqual({
+      ...originalEdge,
+      colorToken: "accent",
+      endArrowhead: "arrow",
+    });
+    const beforeDetail = await getRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      before.id,
+    );
+    expect(beforeDetail.statusCode).toBe(200);
+    const beforeAfterwards = (
+      beforeDetail.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(beforeAfterwards).toEqual(before);
+    expect("startArrowhead" in beforeAfterwards.document.edges[0]!).toBe(false);
+    expect("endArrowhead" in beforeAfterwards.document.edges[0]!).toBe(false);
+    const afterDetail = await getRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      after.id,
+    );
+    expect(
+      (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
+    ).toEqual(after);
+  });
 });

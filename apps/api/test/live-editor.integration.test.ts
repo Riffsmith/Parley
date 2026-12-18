@@ -27,6 +27,7 @@ import {
 import {
   deletionIntents,
   edgeCreateIntent,
+  edgePropertyIntent,
   moveIntents,
   nodeCreateIntent,
   nodePropertyIntent,
@@ -1051,5 +1052,273 @@ describe("live editor controller against the real S5B server", () => {
     const fresh = await readDiagram(owner.cookie, workspace.id, start.id);
     expect(fresh.version).toBe(6);
     expect(fresh.document).toEqual(finalDocument);
+  });
+
+  test("two signed-in editors sync Diamond, Parallelogram and rounded corners", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const waitSaved = (editor: LiveDiagramEditor, version: number) =>
+      waitFor(() => {
+        const snapshot = editor.getSnapshot();
+        return snapshot.saved && snapshot.confirmedVersion === version
+          ? snapshot
+          : null;
+      });
+
+    const decision = createStencilNode(
+      stencils.diamond,
+      { x: 40, y: 40 },
+      "node-decision",
+    );
+    expect(ownerEditor.enqueue(nodeCreateIntent(decision))).toBe(true);
+    await waitSaved(ownerEditor, 3);
+    await waitForReady(memberEditor, 3);
+
+    const input = createStencilNode(
+      stencils.parallelogram,
+      { x: 280, y: 40 },
+      "node-input",
+    );
+    expect(memberEditor.enqueue(nodeCreateIntent(input))).toBe(true);
+    await waitSaved(memberEditor, 4);
+    await waitForReady(ownerEditor, 4);
+
+    expect(
+      ownerEditor.enqueue(
+        edgeCreateIntent({
+          id: "edge-yes",
+          source: "node-decision",
+          target: "node-input",
+        }),
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 5);
+    await waitForReady(memberEditor, 5);
+
+    const decisionBefore = ownerEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find((node) => node.id === "node-decision")!;
+    expect(
+      ownerEditor.enqueue(
+        nodePropertyIntent(decisionBefore, {
+          field: "cornerRounding",
+          value: 60,
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 6);
+    await waitForReady(memberEditor, 6);
+
+    const inputBefore = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find((node) => node.id === "node-input")!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(inputBefore, {
+          field: "cornerRounding",
+          value: 25,
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 7);
+    const ownerFinal = await waitForReady(ownerEditor, 7);
+    const memberFinal = await waitForReady(memberEditor, 7);
+    expect(ownerFinal.confirmed?.document).toEqual(
+      memberFinal.confirmed?.document,
+    );
+    const synced = ownerFinal.confirmed!.document;
+    expect(synced.nodes.find((node) => node.id === "node-decision")).toEqual({
+      ...decision,
+      cornerRounding: 60,
+    });
+    expect(synced.nodes.find((node) => node.id === "node-input")).toEqual({
+      ...input,
+      cornerRounding: 25,
+    });
+    expect(synced.edges).toEqual(
+      expect.arrayContaining([
+        {
+          id: "edge-yes",
+          source: "node-decision",
+          target: "node-input",
+        },
+      ]),
+    );
+
+    const reloaded = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(reloaded.version).toBe(7);
+    expect(reloaded.document).toEqual(synced);
+
+    const decisionCurrent = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find((node) => node.id === "node-decision")!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(decisionCurrent, {
+          field: "shape",
+          value: "ellipse",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 8);
+    const ownerSwitched = await waitForReady(ownerEditor, 8);
+    const switched = ownerSwitched.confirmed!.document.nodes.find(
+      (node) => node.id === "node-decision",
+    )!;
+    expect(switched.shape).toBe("ellipse");
+    expect("cornerRounding" in switched).toBe(false);
+  });
+
+  test("two signed-in editors sync connection arrowheads independently", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const waitSaved = (editor: LiveDiagramEditor, version: number) =>
+      waitFor(() => {
+        const snapshot = editor.getSnapshot();
+        return snapshot.saved && snapshot.confirmedVersion === version
+          ? snapshot
+          : null;
+      });
+    const edgeOf = (editor: LiveDiagramEditor) =>
+      editor
+        .getSnapshot()
+        .confirmed!.document.edges.find((edge) => edge.id === startEdge.id)!;
+    const startEdge = start.document.edges[0]!;
+
+    expect(
+      ownerEditor.enqueue(
+        edgePropertyIntent(startEdge, {
+          field: "startArrowhead",
+          value: "arrow",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 3);
+    await waitForReady(memberEditor, 3);
+    expect(edgeOf(memberEditor)).toEqual({
+      ...startEdge,
+      startArrowhead: "arrow",
+    });
+
+    expect(
+      memberEditor.enqueue(
+        edgePropertyIntent(edgeOf(memberEditor), {
+          field: "endArrowhead",
+          value: "arrow",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 4);
+    await waitForReady(ownerEditor, 4);
+    expect(edgeOf(ownerEditor)).toEqual({
+      ...startEdge,
+      startArrowhead: "arrow",
+      endArrowhead: "arrow",
+    });
+
+    expect(
+      ownerEditor.enqueue(
+        edgePropertyIntent(edgeOf(ownerEditor), {
+          field: "color",
+          value: "accent",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 5);
+    await waitForReady(memberEditor, 5);
+    expect(edgeOf(memberEditor)).toEqual({
+      ...startEdge,
+      colorToken: "accent",
+      startArrowhead: "arrow",
+      endArrowhead: "arrow",
+    });
+
+    expect(
+      memberEditor.enqueue(
+        edgePropertyIntent(edgeOf(memberEditor), {
+          field: "startArrowhead",
+          value: "none",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 6);
+    await waitForReady(ownerEditor, 6);
+    expect(edgeOf(ownerEditor)).toEqual({
+      ...startEdge,
+      colorToken: "accent",
+      endArrowhead: "arrow",
+    });
+    const afterClear = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(afterClear.version).toBe(6);
+    expect(afterClear.document.edges[0]).toEqual(edgeOf(ownerEditor));
+
+    expect(
+      ownerEditor.enqueue(
+        edgePropertyIntent(edgeOf(ownerEditor), {
+          field: "startArrowhead",
+          value: "arrow",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 7);
+    await waitForReady(memberEditor, 7);
+    expect(
+      memberEditor.enqueue(
+        edgePropertyIntent(edgeOf(memberEditor), {
+          field: "endArrowhead",
+          value: "none",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 8);
+    const ownerFinal = await waitForReady(ownerEditor, 8);
+    const memberFinal = await waitForReady(memberEditor, 8);
+    expect(ownerFinal.confirmed?.document).toEqual(
+      memberFinal.confirmed?.document,
+    );
+    expect(ownerFinal.confirmed!.document.edges[0]).toEqual({
+      ...startEdge,
+      colorToken: "accent",
+      startArrowhead: "arrow",
+    });
+    const reloaded = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(reloaded.version).toBe(8);
+    expect(reloaded.document.edges[0]).toEqual(
+      ownerFinal.confirmed!.document.edges[0],
+    );
   });
 });

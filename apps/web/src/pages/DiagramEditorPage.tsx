@@ -97,6 +97,7 @@ import {
   type PropertyEdit,
   type PropertyTarget,
 } from "../diagrams/properties.ts";
+import { supportsCornerRounding } from "../diagrams/shapeGeometry.ts";
 import {
   createStencilNode,
   stencilLimitReached,
@@ -275,6 +276,10 @@ export function DiagramEditorPage({
   const [placementError, setPlacementError] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [propertyDraftDirty, setPropertyDraftDirty] = useState(false);
+  const [roundingPreview, setRoundingPreview] = useState<{
+    id: string;
+    value: number;
+  } | null>(null);
   const authUserId = auth.user?.id ?? null;
   const [inspectorPreference, setInspectorPreference] =
     useState<InspectorPreference>(() =>
@@ -628,6 +633,7 @@ export function DiagramEditorPage({
     setPlacementError(false);
     setPickerOpen(false);
     setPropertyDraftDirty(false);
+    setRoundingPreview(null);
     setPreviewRevision(null);
     setConfirmExit(false);
     setPendingExitPath(null);
@@ -729,6 +735,48 @@ export function DiagramEditorPage({
   const editingLocked = !canEdit;
   const status = describeLiveStatus(live);
   const selection = useMemo(() => diagramSelection(flowDraft), [flowDraft]);
+  const handleRoundingPreview = useCallback(
+    (target: PropertyTarget, value: number | null) => {
+      if (target.kind !== "node") {
+        return;
+      }
+      setRoundingPreview((current) => {
+        if (value === null) {
+          return current?.id === target.id ? null : current;
+        }
+        return { id: target.id, value };
+      });
+    },
+    [],
+  );
+
+  // A pending rounding preview belongs to one selected shape node only. It is
+  // discarded when the target changes, disappears, locks or a preview opens.
+  useEffect(() => {
+    setRoundingPreview((current) => {
+      if (current === null) {
+        return current;
+      }
+      if (
+        selection.kind !== "node" ||
+        selection.element.id !== current.id ||
+        !canEdit ||
+        previewRevision !== null
+      ) {
+        return null;
+      }
+      const node = liveDocument?.nodes.find((item) => item.id === current.id);
+      if (
+        !node ||
+        node.type !== "shape" ||
+        !supportsCornerRounding(node.shape ?? "rectangle")
+      ) {
+        return null;
+      }
+      const stored = node.cornerRounding ?? 0;
+      return stored === current.value ? null : current;
+    });
+  }, [selection, canEdit, previewRevision, liveDocument]);
   const hasPendingWork =
     (live?.pendingCount ?? 0) > 0 ||
     (live?.recoveryUnconfirmedCount ?? 0) > 0 ||
@@ -1040,15 +1088,26 @@ export function DiagramEditorPage({
   const presentedNodes = useMemo(
     () =>
       nodes.map((node) => {
+        const previewValue =
+          roundingPreview !== null &&
+          roundingPreview.id === node.id &&
+          node.data.nodeType === "shape" &&
+          supportsCornerRounding(node.data.shape ?? "rectangle")
+            ? roundingPreview.value
+            : null;
+        const withPreview =
+          previewValue !== null
+            ? { ...node, data: { ...node.data, cornerRounding: previewValue } }
+            : node;
         const color = remoteSelection.nodeColors.get(node.id);
         return color
           ? {
-              ...node,
-              style: { ...node.style, boxShadow: `0 0 0 3px ${color}` },
+              ...withPreview,
+              style: { ...withPreview.style, boxShadow: `0 0 0 3px ${color}` },
             }
-          : node;
+          : withPreview;
       }),
-    [nodes, remoteSelection],
+    [nodes, remoteSelection, roundingPreview],
   );
   const presentedEdges = useMemo(
     () =>
@@ -1989,6 +2048,7 @@ export function DiagramEditorPage({
                 labelRef={propertyLabelRef}
                 suspendBlurCommitRef={suspendBlurCommitRef}
                 onEdit={handlePropertyEdit}
+                onRoundingPreview={handleRoundingPreview}
                 onReturn={() => canvasRef.current?.focus()}
                 onDraftChange={handlePropertyDraftChange}
               />

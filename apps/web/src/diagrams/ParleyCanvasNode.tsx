@@ -12,6 +12,13 @@ import { colorForNodeToken, type ParleyNode } from "./document.ts";
 import { isNodeGeometryInBounds } from "./nodeResize.ts";
 import { NodeResizeContext } from "./nodeResizeContext.ts";
 import {
+  shapeHandlePositions,
+  shapeOutlinePath,
+  supportsCornerRounding,
+  cornerRoundingForNode,
+  isShapeVariant,
+} from "./shapeGeometry.ts";
+import {
   stencilNodeMinHeight,
   stencilNodeWidth,
   stencils,
@@ -31,24 +38,52 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
 }: NodeProps<ParleyNode>) {
   const resizeContext = useContext(NodeResizeContext);
   const canResize = resizeContext?.canResize ?? false;
+  const shapeVariant = isShapeVariant(data.shape)
+    ? data.shape
+    : ("rectangle" as const);
   const stencil =
     data.nodeType === "shape"
-      ? stencils[data.shape ?? "rectangle"]
+      ? stencils[shapeVariant]
       : stencils[data.nodeType];
   const isText = stencil.type === "text";
   const isShape = stencil.type === "shape";
+  const isEllipse = isShape && shapeVariant === "ellipse";
+  const roundedShape =
+    isShape && supportsCornerRounding(shapeVariant) ? shapeVariant : null;
   const color = colorForNodeToken(data.colorToken);
   const hasExplicitSize = data.size !== undefined;
+  const size = data.size ?? {
+    width: stencilNodeWidth,
+    height: stencilNodeMinHeight,
+  };
+  const outlinePath = roundedShape
+    ? shapeOutlinePath(
+        roundedShape,
+        size,
+        cornerRoundingForNode(roundedShape, data.cornerRounding),
+      )
+    : null;
+  const handles = roundedShape
+    ? shapeHandlePositions(roundedShape, size)
+    : null;
+  const shapePadding =
+    roundedShape === "diamond"
+      ? "px-[18%] py-2"
+      : roundedShape === "parallelogram"
+        ? "px-[14%] py-2"
+        : "px-3 py-2";
 
   return (
     <div
       className={[
-        "relative flex items-center justify-center gap-2 border px-3 py-2",
+        "relative flex items-center justify-center gap-2",
         isText
-          ? "rounded-control border-transparent"
-          : "border-border-control bg-surface-panel",
-        isShape && stencil.shape === "ellipse" ? "rounded-[50%] px-6" : "",
-        !isText && !isShape ? "rounded-control" : "",
+          ? "rounded-control border border-transparent px-3 py-2"
+          : isEllipse
+            ? "rounded-[50%] border bg-surface-panel px-6 py-2"
+            : isShape
+              ? shapePadding
+              : "rounded-control border border-border-control bg-surface-panel px-3 py-2",
         selected ? "outline-2 outline-offset-2 outline-accent" : "",
       ].join(" ")}
       style={{
@@ -56,10 +91,39 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
         ...(hasExplicitSize
           ? { height: "100%" }
           : { minHeight: stencilNodeMinHeight }),
-        borderColor: isText ? undefined : color,
+        borderColor: isText || roundedShape ? undefined : color,
       }}
     >
-      <Handle type="target" position={Position.Left} />
+      {outlinePath ? (
+        <svg
+          aria-hidden="true"
+          focusable="false"
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+        >
+          <path
+            d={outlinePath}
+            fill="var(--color-surface-panel)"
+            stroke={color ?? "var(--color-border-control)"}
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ) : null}
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={
+          handles
+            ? {
+                left: `${handles.left.x * 100}%`,
+                top: `${handles.left.y * 100}%`,
+              }
+            : undefined
+        }
+      />
       {!isText && !isShape ? (
         <stencil.icon
           aria-hidden="true"
@@ -82,7 +146,18 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
           </span>
         ) : null}
       </div>
-      <Handle type="source" position={Position.Right} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={
+          handles
+            ? {
+                left: `${handles.right.x * 100}%`,
+                top: `${handles.right.y * 100}%`,
+              }
+            : undefined
+        }
+      />
       {canResize && resizeContext
         ? resizeCorners.map((position) => (
             <NodeResizeControl

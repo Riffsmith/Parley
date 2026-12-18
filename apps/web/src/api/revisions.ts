@@ -138,6 +138,12 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     ) {
       throw new Error("Invalid revision document node color");
     }
+    if (
+      entry.cornerRounding !== undefined &&
+      typeof entry.cornerRounding !== "number"
+    ) {
+      throw new Error("Invalid revision document node corner rounding");
+    }
     if (entry.size !== undefined) {
       if (
         !isRecord(entry.size) ||
@@ -164,6 +170,9 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     if (entry.colorToken !== undefined) {
       node.colorToken = entry.colorToken;
     }
+    if (entry.cornerRounding !== undefined) {
+      node.cornerRounding = entry.cornerRounding;
+    }
     if (entry.size !== undefined) {
       const size = entry.size as { width: number; height: number };
       node.size = { width: size.width, height: size.height };
@@ -188,6 +197,18 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     ) {
       throw new Error("Invalid revision document edge color");
     }
+    if (
+      entry.startArrowhead !== undefined &&
+      typeof entry.startArrowhead !== "string"
+    ) {
+      throw new Error("Invalid revision document edge start arrowhead");
+    }
+    if (
+      entry.endArrowhead !== undefined &&
+      typeof entry.endArrowhead !== "string"
+    ) {
+      throw new Error("Invalid revision document edge end arrowhead");
+    }
     const edge: DiagramEdge = {
       id: entry.id,
       source: entry.source,
@@ -198,6 +219,16 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     }
     if (entry.colorToken !== undefined) {
       edge.colorToken = entry.colorToken;
+    }
+    if (entry.startArrowhead !== undefined) {
+      edge.startArrowhead = entry.startArrowhead as NonNullable<
+        DiagramEdge["startArrowhead"]
+      >;
+    }
+    if (entry.endArrowhead !== undefined) {
+      edge.endArrowhead = entry.endArrowhead as NonNullable<
+        DiagramEdge["endArrowhead"]
+      >;
     }
     return edge;
   });

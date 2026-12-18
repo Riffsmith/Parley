@@ -1,6 +1,17 @@
-import { diagramLimits, type DiagramShapeVariant } from "@parley/shared";
-import { isCanonicalHexColor } from "./borderColor.ts";
 import {
+  diagramLimits,
+  type DiagramEdgeArrowhead,
+  type DiagramShapeVariant,
+} from "@parley/shared";
+import { isCanonicalHexColor } from "./borderColor.ts";
+import { isEdgeArrowhead } from "./edgeArrowheads.ts";
+import {
+  isShapeVariant,
+  isValidCornerRounding,
+  supportsCornerRounding,
+} from "./shapeGeometry.ts";
+import {
+  setFlowEdgeArrowhead,
   setFlowEdgeColor,
   setFlowEdgeLabel,
   type FlowDiagram,
@@ -41,7 +52,12 @@ export function diagramSelection({ nodes, edges }: FlowDiagram): Selection {
 export type PropertyTarget = { kind: "node" | "edge"; id: string };
 export type PropertyEdit =
   | { field: "label" | "color"; value: string }
-  | { field: "shape"; value: DiagramShapeVariant };
+  | { field: "shape"; value: DiagramShapeVariant }
+  | { field: "cornerRounding"; value: number }
+  | {
+      field: "startArrowhead" | "endArrowhead";
+      value: DiagramEdgeArrowhead;
+    };
 
 /** Node borders accept the existing presets plus canonical custom #RRGGBB. */
 export function isNodeBorderColorValue(value: string): boolean {
@@ -63,6 +79,15 @@ export function editDiagramProperty(
   ) {
     return draft;
   }
+  if (edit.field === "cornerRounding" && !isValidCornerRounding(edit.value)) {
+    return draft;
+  }
+  if (
+    (edit.field === "startArrowhead" || edit.field === "endArrowhead") &&
+    !isEdgeArrowhead(edit.value)
+  ) {
+    return draft;
+  }
   if (edit.field === "color") {
     const validColor =
       selection.kind === "node"
@@ -81,10 +106,25 @@ export function editDiagramProperty(
         data.label = edit.value;
         break;
       case "shape":
-        if (data.nodeType !== "shape") {
+        if (data.nodeType !== "shape" || !isShapeVariant(edit.value)) {
           return draft;
         }
         data.shape = edit.value;
+        if (edit.value === "ellipse") {
+          delete data.cornerRounding;
+        }
+        break;
+      case "cornerRounding":
+        if (
+          data.nodeType !== "shape" ||
+          !supportsCornerRounding(data.shape ?? "rectangle")
+        ) {
+          return draft;
+        }
+        if (!isValidCornerRounding(edit.value)) {
+          return draft;
+        }
+        data.cornerRounding = edit.value;
         break;
       case "color":
         if (data.nodeType === "text") {
@@ -96,6 +136,9 @@ export function editDiagramProperty(
           data.colorToken = edit.value;
         }
         break;
+      case "startArrowhead":
+      case "endArrowhead":
+        return draft;
     }
     return {
       ...draft,
@@ -105,14 +148,31 @@ export function editDiagramProperty(
     };
   }
 
-  if (edit.field === "shape") {
+  if (edit.field === "shape" || edit.field === "cornerRounding") {
     return draft;
   }
   const edge = selection.element;
-  const updated =
-    edit.field === "label"
-      ? setFlowEdgeLabel(edge, edit.value === "" ? undefined : edit.value)
-      : setFlowEdgeColor(edge, edit.value === "" ? undefined : edit.value);
+  let updated: ParleyEdge;
+  if (edit.field === "label") {
+    updated = setFlowEdgeLabel(
+      edge,
+      edit.value === "" ? undefined : edit.value,
+    );
+  } else if (edit.field === "color") {
+    updated = setFlowEdgeColor(
+      edge,
+      edit.value === "" ? undefined : edit.value,
+    );
+  } else {
+    if (!isEdgeArrowhead(edit.value)) {
+      return draft;
+    }
+    updated = setFlowEdgeArrowhead(
+      edge,
+      edit.field === "startArrowhead" ? "start" : "end",
+      edit.value,
+    );
+  }
   return {
     ...draft,
     edges: draft.edges.map((item) => (item.id === edge.id ? updated : item)),

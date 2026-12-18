@@ -1,7 +1,9 @@
+import { createElement, type ComponentType } from "react";
 import {
   Braces,
   Component,
   Database,
+  Diamond,
   Laptop,
   Network,
   Router,
@@ -11,16 +13,37 @@ import {
   Square,
   Circle,
   Type,
-  type LucideIcon,
 } from "lucide-react";
 import { diagramLimits, type DiagramNode } from "@parley/shared";
 import type { XYPosition } from "@xyflow/react";
 import { toFlowNode, type ParleyNode } from "./document.ts";
 
+type StencilIcon = ComponentType<{
+  className?: string;
+  "aria-hidden"?: boolean | "true" | "false";
+}>;
+
+const ParallelogramIcon: StencilIcon = ({ className, "aria-hidden": hidden }) =>
+  createElement(
+    "svg",
+    {
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 2,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      className,
+      "aria-hidden": hidden,
+      focusable: "false",
+    },
+    createElement("polygon", { points: "7 5 22 5 17 19 2 19" }),
+  );
+
 export type Stencil = {
   name: string;
   defaultLabel: string;
-  icon: LucideIcon;
+  icon: StencilIcon;
 } & (
   | { type: "shape"; shape: NonNullable<DiagramNode["shape"]> }
   | { type: Exclude<DiagramNode["type"], "shape">; shape?: never }
@@ -94,6 +117,20 @@ export const stencils = {
     shape: "ellipse",
     defaultLabel: "Ellipse",
     icon: Circle,
+  },
+  diamond: {
+    name: "Diamond",
+    type: "shape",
+    shape: "diamond",
+    defaultLabel: "Diamond",
+    icon: Diamond,
+  },
+  parallelogram: {
+    name: "Parallelogram",
+    type: "shape",
+    shape: "parallelogram",
+    defaultLabel: "Parallelogram",
+    icon: ParallelogramIcon,
   },
   text: { name: "Text", type: "text", defaultLabel: "Text", icon: Type },
 } satisfies Record<

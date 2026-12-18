@@ -14,6 +14,11 @@ import {
 } from "@parley/shared";
 import { isCanonicalHexColor } from "../diagrams/borderColor.ts";
 import { documentValidationMessage } from "../diagrams/document.ts";
+import { isEdgeArrowhead } from "../diagrams/edgeArrowheads.ts";
+import {
+  isShapeVariant,
+  isValidCornerRounding,
+} from "../diagrams/shapeGeometry.ts";
 
 /**
  * Browser-side boundary validation for the S5B realtime wire contract. Every
@@ -40,7 +45,12 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "component",
 ]);
 
-const SHAPE_VARIANTS: ReadonlySet<string> = new Set(["rectangle", "ellipse"]);
+const SHAPE_VARIANTS: ReadonlySet<string> = new Set([
+  "rectangle",
+  "ellipse",
+  "diamond",
+  "parallelogram",
+]);
 
 const ERROR_CODES: ReadonlySet<string> = new Set([
   "INVALID_MESSAGE",
@@ -158,7 +168,7 @@ function parseNode(value: unknown): DiagramNode | null {
   }
   const allowedKeys = ["id", "type", "position", "label", "colorToken", "size"];
   if (value.type === "shape") {
-    allowedKeys.push("shape");
+    allowedKeys.push("shape", "cornerRounding");
   }
   if (!hasOnlyKeys(value, allowedKeys)) {
     return null;
@@ -186,6 +196,16 @@ function parseNode(value: unknown): DiagramNode | null {
       return null;
     }
     node.shape = value.shape as DiagramShapeVariant;
+    if (value.cornerRounding !== undefined) {
+      if (
+        !isShapeVariant(value.shape) ||
+        value.shape === "ellipse" ||
+        !isValidCornerRounding(value.cornerRounding)
+      ) {
+        return null;
+      }
+      node.cornerRounding = value.cornerRounding;
+    }
   }
   if (value.colorToken !== undefined) {
     if (!isNodeColorToken(value.colorToken)) {
@@ -206,7 +226,15 @@ function parseNode(value: unknown): DiagramNode | null {
 function parseEdge(value: unknown): DiagramEdge | null {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ["id", "source", "target", "label", "colorToken"])
+    !hasOnlyKeys(value, [
+      "id",
+      "source",
+      "target",
+      "label",
+      "colorToken",
+      "startArrowhead",
+      "endArrowhead",
+    ])
   ) {
     return null;
   }
@@ -233,6 +261,18 @@ function parseEdge(value: unknown): DiagramEdge | null {
       return null;
     }
     edge.colorToken = value.colorToken;
+  }
+  if (value.startArrowhead !== undefined) {
+    if (!isEdgeArrowhead(value.startArrowhead)) {
+      return null;
+    }
+    edge.startArrowhead = value.startArrowhead;
+  }
+  if (value.endArrowhead !== undefined) {
+    if (!isEdgeArrowhead(value.endArrowhead)) {
+      return null;
+    }
+    edge.endArrowhead = value.endArrowhead;
   }
   return edge;
 }
@@ -282,9 +322,17 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
   colorToken?: string | null;
   position?: DiagramNode["position"];
   size?: DiagramNodeSize;
+  cornerRounding?: number | null;
 } | null {
   if (
-    !hasOnlyKeys(value, ["label", "shape", "colorToken", "position", "size"])
+    !hasOnlyKeys(value, [
+      "label",
+      "shape",
+      "colorToken",
+      "position",
+      "size",
+      "cornerRounding",
+    ])
   ) {
     return null;
   }
@@ -298,6 +346,7 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
     colorToken?: string | null;
     position?: DiagramNode["position"];
     size?: DiagramNodeSize;
+    cornerRounding?: number | null;
   } = {};
   if (Object.hasOwn(value, "label")) {
     if (!isLabel(value.label)) {
@@ -331,20 +380,44 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
     }
     changes.size = size;
   }
+  if (Object.hasOwn(value, "cornerRounding")) {
+    if (
+      value.cornerRounding !== null &&
+      !isValidCornerRounding(value.cornerRounding)
+    ) {
+      return null;
+    }
+    changes.cornerRounding = value.cornerRounding as number | null;
+  }
   return changes;
 }
 
-function parseEdgePatchChanges(
-  value: Record<string, unknown>,
-): { label?: string | null; colorToken?: string | null } | null {
-  if (!hasOnlyKeys(value, ["label", "colorToken"])) {
+function parseEdgePatchChanges(value: Record<string, unknown>): {
+  label?: string | null;
+  colorToken?: string | null;
+  startArrowhead?: NonNullable<DiagramEdge["startArrowhead"]> | null;
+  endArrowhead?: NonNullable<DiagramEdge["endArrowhead"]> | null;
+} | null {
+  if (
+    !hasOnlyKeys(value, [
+      "label",
+      "colorToken",
+      "startArrowhead",
+      "endArrowhead",
+    ])
+  ) {
     return null;
   }
   const keys = Object.keys(value);
   if (keys.length === 0) {
     return null;
   }
-  const changes: { label?: string | null; colorToken?: string | null } = {};
+  const changes: {
+    label?: string | null;
+    colorToken?: string | null;
+    startArrowhead?: NonNullable<DiagramEdge["startArrowhead"]> | null;
+    endArrowhead?: NonNullable<DiagramEdge["endArrowhead"]> | null;
+  } = {};
   if (Object.hasOwn(value, "label")) {
     if (value.label !== null && !isLabel(value.label)) {
       return null;
@@ -356,6 +429,25 @@ function parseEdgePatchChanges(
       return null;
     }
     changes.colorToken = value.colorToken as string | null;
+  }
+  if (Object.hasOwn(value, "startArrowhead")) {
+    if (
+      value.startArrowhead !== null &&
+      !isEdgeArrowhead(value.startArrowhead)
+    ) {
+      return null;
+    }
+    changes.startArrowhead = value.startArrowhead as NonNullable<
+      DiagramEdge["startArrowhead"]
+    > | null;
+  }
+  if (Object.hasOwn(value, "endArrowhead")) {
+    if (value.endArrowhead !== null && !isEdgeArrowhead(value.endArrowhead)) {
+      return null;
+    }
+    changes.endArrowhead = value.endArrowhead as NonNullable<
+      DiagramEdge["endArrowhead"]
+    > | null;
   }
   return changes;
 }

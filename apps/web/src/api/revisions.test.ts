@@ -477,6 +477,114 @@ describe("revision detail API", () => {
     invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
   });
 
+  test("preserves Diamond, Parallelogram and rounding in a revision snapshot and rejects invalid rounding", async () => {
+    const roundedDocument: DiagramDocument = {
+      ...DOCUMENT,
+      nodes: [
+        {
+          id: "node-diamond",
+          type: "shape",
+          shape: "diamond",
+          position: { x: 0, y: 0 },
+          label: "Decision",
+          cornerRounding: 50,
+        },
+        {
+          id: "node-parallelogram",
+          type: "shape",
+          shape: "parallelogram",
+          position: { x: 180, y: 0 },
+          label: "Input",
+          cornerRounding: 25,
+        },
+      ],
+      edges: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ revision: { ...DETAIL, document: roundedDocument } }),
+      ),
+    );
+    expect(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID)).toEqual({
+      ok: true,
+      data: { revision: { ...DETAIL, document: roundedDocument } },
+    });
+
+    for (const nodes of [
+      [{ ...roundedDocument.nodes[0]!, cornerRounding: 101 }],
+      [
+        {
+          id: "node-ellipse",
+          type: "shape",
+          shape: "ellipse",
+          position: { x: 0, y: 0 },
+          label: "Ellipse",
+          cornerRounding: 20,
+        },
+      ],
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            revision: {
+              ...DETAIL,
+              document: { ...roundedDocument, nodes },
+            },
+          }),
+        ),
+      );
+      invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
+    }
+  });
+
+  test("preserves connection arrowheads in a revision snapshot and rejects invalid values", async () => {
+    const arrowDocument: DiagramDocument = {
+      ...DOCUMENT,
+      edges: [
+        {
+          ...DOCUMENT.edges[0]!,
+          startArrowhead: "arrow",
+          endArrowhead: "none",
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ revision: { ...DETAIL, document: arrowDocument } }),
+      ),
+    );
+    expect(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID)).toEqual({
+      ok: true,
+      data: { revision: { ...DETAIL, document: arrowDocument } },
+    });
+
+    for (const invalid of ["triangle", "", null, 1, true]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            revision: {
+              ...DETAIL,
+              document: {
+                ...DOCUMENT,
+                edges: [
+                  {
+                    ...DOCUMENT.edges[0]!,
+                    endArrowhead: invalid as never,
+                  },
+                ],
+              },
+            },
+          }),
+        ),
+      );
+      invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
+    }
+  });
+
   test("rejects a revision with a different revision id", async () => {
     vi.stubGlobal(
       "fetch",

@@ -3,6 +3,8 @@ import { diagramLimits, type DiagramDocument } from "@parley/shared";
 import {
   DIAGRAM_COLOR_TOKEN_MAX_LENGTH,
   DIAGRAM_COORDINATE_LIMIT,
+  DIAGRAM_CORNER_ROUNDING_MAX,
+  DIAGRAM_CORNER_ROUNDING_MIN,
   DIAGRAM_ELEMENT_ID_MAX_LENGTH,
   DIAGRAM_LABEL_MAX_LENGTH,
   DIAGRAM_MAX_EDGES,
@@ -444,7 +446,7 @@ describe("validateSaveDiagramInput", () => {
     expectRejected(
       bodyWith({
         ...validDocument(),
-        nodes: [{ ...shapeBase, shape: "diamond" }],
+        nodes: [{ ...shapeBase, shape: "hexagon" }],
         edges: [],
       }),
       "document.nodes[0].shape",
@@ -458,6 +460,88 @@ describe("validateSaveDiagramInput", () => {
         }),
       ).ok,
     ).toBe(true);
+  });
+
+  test("accepts Diamond, Parallelogram and bounded rounding on rounded shapes", () => {
+    for (const shape of ["rectangle", "diamond", "parallelogram"]) {
+      for (const cornerRounding of [0, 1, 50, 100]) {
+        const document = validDocument();
+        document.nodes = [
+          {
+            id: "n-shape",
+            type: "shape",
+            shape: shape as "diamond",
+            position: { x: 0, y: 0 },
+            label: "S",
+            cornerRounding,
+          },
+        ];
+        document.edges = [];
+        const result = validateSaveDiagramInput(bodyWith(document));
+        expect(result).toEqual({ ok: true, value: document });
+      }
+    }
+    expect(
+      parseDiagramOperation({
+        opId: "round-diamond",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { cornerRounding: 65 } },
+      }),
+    ).toEqual({
+      opId: "round-diamond",
+      kind: "node.patch",
+      payload: { id: "node-1", changes: { cornerRounding: 65 } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "clear-round",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { cornerRounding: null } },
+      }),
+    ).toEqual({
+      opId: "clear-round",
+      kind: "node.patch",
+      payload: { id: "node-1", changes: { cornerRounding: null } },
+    });
+  });
+
+  test("rejects out-of-range rounding and rounding on Ellipse or non-shapes", () => {
+    const base = validDocument().nodes[0]!;
+    for (const cornerRounding of [-1, 101, 1.5, Number.NaN, "50", null]) {
+      expectFieldUnder(
+        "document.nodes[0].cornerRounding",
+        bodyWith({
+          ...validDocument(),
+          nodes: [{ ...base, cornerRounding }],
+          edges: [],
+        }),
+      );
+    }
+    for (const cornerRounding of [-1, 101, 1.5, Number.NaN, "50"]) {
+      expect(() =>
+        parseDiagramOperation({
+          opId: "bad-round",
+          kind: "node.patch",
+          payload: { id: "node-1", changes: { cornerRounding } },
+        }),
+      ).toThrow();
+    }
+    expectFieldUnder(
+      "document.nodes[0].cornerRounding",
+      bodyWith({
+        ...validDocument(),
+        nodes: [{ ...base, shape: "ellipse", cornerRounding: 20 }],
+        edges: [],
+      }),
+    );
+    expectFieldUnder(
+      "document.nodes[0].cornerRounding",
+      bodyWith({
+        ...validDocument(),
+        nodes: [{ ...base, type: "router", cornerRounding: 20 }],
+        edges: [],
+      }),
+    );
   });
 
   test("rejects bad node types and missing required fields", () => {
@@ -569,6 +653,141 @@ describe("validateSaveDiagramInput", () => {
       }),
       "document.edges[0].label",
     );
+  });
+});
+
+describe("edge arrowhead validation", () => {
+  test("accepts bounded arrowheads in saves, edge creates and edge patches", () => {
+    const saved = validDocument({
+      edges: [
+        {
+          id: "edge-1",
+          source: "node-1",
+          target: "node-2",
+          label: "Yes",
+          colorToken: "accent",
+          startArrowhead: "arrow",
+          endArrowhead: "none",
+        },
+      ],
+    });
+    const saveResult = validateSaveDiagramInput(bodyWith(saved));
+    expect(saveResult.ok).toBe(true);
+    if (saveResult.ok) {
+      expect(saveResult.value.edges).toEqual(saved.edges);
+    }
+
+    expect(
+      parseDiagramOperation({
+        opId: "edge-create",
+        kind: "edge.create",
+        payload: {
+          edge: {
+            id: "edge-3",
+            source: "node-1",
+            target: "node-2",
+            startArrowhead: "arrow",
+            endArrowhead: "arrow",
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: "edge.create",
+      payload: {
+        edge: {
+          id: "edge-3",
+          startArrowhead: "arrow",
+          endArrowhead: "arrow",
+        },
+      },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "edge-end",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { endArrowhead: "arrow" } },
+      }),
+    ).toMatchObject({
+      kind: "edge.patch",
+      payload: { id: "edge-1", changes: { endArrowhead: "arrow" } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "edge-clear",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { startArrowhead: null } },
+      }),
+    ).toMatchObject({
+      kind: "edge.patch",
+      payload: { id: "edge-1", changes: { startArrowhead: null } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "edge-label-and-arrow",
+        kind: "edge.patch",
+        payload: {
+          id: "edge-1",
+          changes: { label: null, endArrowhead: "arrow" },
+        },
+      }),
+    ).toMatchObject({
+      kind: "edge.patch",
+      payload: {
+        id: "edge-1",
+        changes: { label: null, endArrowhead: "arrow" },
+      },
+    });
+  });
+
+  test("rejects invalid arrowheads in saves, creates and patches", () => {
+    const baseEdge = validDocument().edges[0]!;
+    for (const arrowhead of ["triangle", "", null, 1, true]) {
+      expectFieldUnder(
+        "document.edges[0].startArrowhead",
+        bodyWith({
+          ...validDocument(),
+          edges: [{ ...baseEdge, startArrowhead: arrowhead }],
+        }),
+      );
+      expectFieldUnder(
+        "document.edges[0].endArrowhead",
+        bodyWith({
+          ...validDocument(),
+          edges: [{ ...baseEdge, endArrowhead: arrowhead }],
+        }),
+      );
+    }
+    for (const operation of [
+      {
+        opId: "bad-create",
+        kind: "edge.create",
+        payload: {
+          edge: {
+            id: "edge-3",
+            source: "node-1",
+            target: "node-2",
+            endArrowhead: "triangle",
+          },
+        },
+      },
+      {
+        opId: "bad-patch",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { startArrowhead: "triangle" } },
+      },
+      {
+        opId: "wrong-kind",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { endArrowhead: "arrow" } },
+      },
+      {
+        opId: "wrong-field",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { shape: "ellipse" } },
+      },
+    ]) {
+      expect(() => parseDiagramOperation(operation)).toThrow();
+    }
   });
 });
 
@@ -978,6 +1197,8 @@ describe("mirrored diagram save limits", () => {
     expect(DIAGRAM_NODE_MIN_HEIGHT).toBe(diagramLimits.nodeMinHeight);
     expect(DIAGRAM_NODE_MAX_WIDTH).toBe(diagramLimits.nodeMaxWidth);
     expect(DIAGRAM_NODE_MAX_HEIGHT).toBe(diagramLimits.nodeMaxHeight);
+    expect(DIAGRAM_CORNER_ROUNDING_MIN).toBe(diagramLimits.cornerRoundingMin);
+    expect(DIAGRAM_CORNER_ROUNDING_MAX).toBe(diagramLimits.cornerRoundingMax);
     expect(DIAGRAM_MAX_EXPECTED_VERSION).toBe(diagramLimits.maxExpectedVersion);
   });
 });

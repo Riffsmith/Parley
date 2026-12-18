@@ -22,7 +22,7 @@ export const paletteGroups = [
   {
     id: "shapes-text",
     name: "Shapes & text",
-    stencilKeys: ["rectangle", "ellipse", "text"],
+    stencilKeys: ["rectangle", "ellipse", "diamond", "parallelogram", "text"],
   },
   {
     id: "uml",

@@ -93,8 +93,12 @@ export function applyConfirmedOperation(
           },
         };
       } else {
-        const { colorToken, position, size, ...changes } = payload.changes;
+        const { colorToken, position, size, cornerRounding, ...changes } =
+          payload.changes;
         if (changes.shape !== undefined && node.type !== "shape") {
+          return null;
+        }
+        if (cornerRounding !== undefined && node.type !== "shape") {
           return null;
         }
         const updated = cloneNode(node);
@@ -103,6 +107,9 @@ export function applyConfirmedOperation(
         }
         if (changes.shape !== undefined) {
           updated.shape = changes.shape;
+          if (changes.shape === "ellipse") {
+            delete updated.cornerRounding;
+          }
         }
         if (position !== undefined) {
           updated.position = { x: position.x, y: position.y };
@@ -114,6 +121,15 @@ export function applyConfirmedOperation(
           delete updated.colorToken;
         } else if (colorToken !== undefined) {
           updated.colorToken = colorToken;
+        }
+        if (cornerRounding === null) {
+          delete updated.cornerRounding;
+        } else if (cornerRounding !== undefined) {
+          const shape = changes.shape ?? node.shape;
+          if (shape === undefined || shape === "ellipse") {
+            return null;
+          }
+          updated.cornerRounding = cornerRounding;
         }
         nodes[index] = updated;
       }
@@ -130,7 +146,8 @@ export function applyConfirmedOperation(
         edges.splice(index, 1);
       } else {
         const updated = cloneEdge(edge);
-        const { label, colorToken } = payload.changes;
+        const { label, colorToken, startArrowhead, endArrowhead } =
+          payload.changes;
         if (label === null) {
           delete updated.label;
         } else if (label !== undefined) {
@@ -140,6 +157,16 @@ export function applyConfirmedOperation(
           delete updated.colorToken;
         } else if (colorToken !== undefined) {
           updated.colorToken = colorToken;
+        }
+        if (startArrowhead === null) {
+          delete updated.startArrowhead;
+        } else if (startArrowhead !== undefined) {
+          updated.startArrowhead = startArrowhead;
+        }
+        if (endArrowhead === null) {
+          delete updated.endArrowhead;
+        } else if (endArrowhead !== undefined) {
+          updated.endArrowhead = endArrowhead;
         }
         edges[index] = updated;
       }

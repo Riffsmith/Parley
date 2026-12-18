@@ -1,3 +1,196 @@
+# Connection endpoint arrowheads
+
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This focused session adds endpoint arrowheads to existing Parley connections only. It adds no bend points, custom SVG uploads, new edge types, UML semantics, dependency, migration or second live write path. Existing connections and old snapshots remain without arrowheads until explicitly edited. No browser was operated or automated; all evidence is static source, unit/parser tests, API/PostgreSQL integration tests and build output.
+
+## Changes
+
+- **Contract and rendering:** `DiagramEdge` gains optional `startArrowhead` and `endArrowhead` values (`"none"` or `"arrow"`). Absent means None. `edge.patch` accepts either field, or `null` to clear. React Flow's built-in closed-arrow markers render at the source (Start) and target (End) endpoints through the existing default edge path, so markers follow curves and self-loops, keep the existing label and selection hit area, and use the edge's existing stroke color (preset token color or the default border-control color). Changing line color refreshes marker color.
+- **Properties controls:** For a single selected connection, Properties shows labeled `Start` and `End` native selects, each with `None` and `Arrow`, plus the helper `Start is the source; End is the target.` They are hidden for nodes and multiple selections. Changing one end sends one `edge.patch` carrying only that field and preserves the other end, label, color and endpoints.
+- **Validation and persistence:** Shared/API/web document validation, HTTP diagram and revision parsers, realtime frame/model handling and API operation validation accept only `none` or `arrow` (or `null` clear in patches) and reject invalid values. The fields travel through the existing validated Save and live `edge.create`/`edge.patch` paths inside the JSONB document; no migration was needed. Revision comparison reports `Start arrowhead` / `End arrowhead` changes and treats absent as `None`, so old snapshots compare and render unchanged.
+
+## Confirmed automated verification
+
+- Focused unit/parser run passed **9 files / 209 tests**, including new `edgeArrowheads.test.ts` (12 tests: legacy defaults, all four combinations and round-trip, marker colors, color-change marker refresh, one-end-only edits, invalid/unsupported rejects, intents, save/realtime validation, live model, comparison, Properties markup, node hide).
+- PostgreSQL integration run passed **3 files / 47 tests** on disposable `parley_test_arrows`: `diagrams-save.integration.test.ts` (22, including setting each end, preserving the other end/label/color, clearing one end, invalid rejection and Save/reload), `live-editor.integration.test.ts` (9, including two signed-in editors independently syncing start/end arrowheads, color preservation, clearing one end, reload match and all four combinations across profiles), `revisions.integration.test.ts` (16, including Before/After arrowhead snapshots, old snapshots staying without arrowheads and later edits not mutating snapshots).
+- Full gate passed: `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` **52 files / 744 tests** on fresh disposable `parley_test_arrows` (dropped afterward; prior baseline 51 files / 725 tests), `pnpm build` (existing Vite >500 kB React Flow chunk notice only) and `git diff --check`.
+- Not checked here: rendered marker appearance and direction on straight, curved and self-loop connections, label/handle/hit-area preservation, selected-edge appearance, narrow screens and two-profile live display in Firefox. No agent operated or automated a browser.
+
+## Review limit
+
+Runtime subagent spawning is unavailable in this harness (no spawn tool is exposed), so the requested read-only interaction review, read-only data/realtime review and independent post-integration QA could not be delegated. The orchestrator performed direct source/test integration review; this is not independent QA. No browser was operated.
+
+## Owner Firefox checklist
+
+Use a disposable shared diagram and two signed-in profiles on the same build.
+
+1. **Yes/No decision branch:** Open a diagram with a Diamond decision and two labeled connections (Yes and No). Select each connection and use Properties → Start / End to try None/Arrow on each end, including all four combinations across the two connections. Confirm markers point outward at the correct source/target endpoints, follow curved lines, and keep the existing label, handles and selection hit area. Check a self-loop connection too if present.
+2. **Plain network link:** Select an ordinary network connection, set Start Arrow and End Arrow, change Line color and confirm both arrowheads match the new edge color and the line remains otherwise unchanged. Clear one end with None and confirm the other end, label, color and endpoints are preserved.
+3. **Persistence and sync:** Confirm the final arrowheads appear after reload and in the second signed-in profile, and that changing one end in one profile does not erase the other end, label or color in the other profile.
+4. **Legacy and revisions:** Open an older diagram/revision without arrowheads and confirm its connections still appear with no arrowheads. Capture Before, add arrowheads, capture After, compare Before → After and confirm the Start/End arrowhead changes are listed; confirm the Before preview stays unchanged without arrowheads.
+
+## Git handoff
+
+Observed initial state for this session: branch `main`, aligned with `origin/main` (0 ahead, 0 behind); push remote `git@github.com-personal:riffsmith/Parley.git`. The worktree already contained the uncommitted Diamond/Parallelogram + Corner rounding slice and handover edits from the preceding session, plus pre-existing untracked `frontend-research.md`. No agent staged, committed, pushed, created a branch/worktree or discarded changes.
+
+- **This session's new paths:** `apps/web/src/diagrams/edgeArrowheads.ts`, `apps/web/src/diagrams/edgeArrowheads.test.ts`.
+- **Mixed code/test paths (this arrowheads session plus the previous uncommitted shapes/rounding slice):** `packages/shared/src/index.ts`, `apps/api/src/diagrams/validation.ts`, `apps/api/src/diagrams/operations.ts`, `apps/api/test/diagram-document.unit.test.ts`, `apps/api/test/diagrams-save.integration.test.ts`, `apps/api/test/live-editor.integration.test.ts`, `apps/api/test/revisions.integration.test.ts`, `apps/web/src/api/diagrams.ts`, `apps/web/src/api/diagrams.test.ts`, `apps/web/src/api/revisions.ts`, `apps/web/src/api/revisions.test.ts`, `apps/web/src/diagrams/document.ts`, `apps/web/src/diagrams/properties.ts`, `apps/web/src/diagrams/intents.ts`, `apps/web/src/diagrams/DiagramProperties.tsx`, `apps/web/src/diagrams/revisionComparison.ts`, `apps/web/src/realtime/messages.ts`, `apps/web/src/realtime/model.ts`.
+- **Pre-existing uncommitted paths from the shapes/rounding session (not changed by arrowheads):** `apps/web/src/diagrams/ParleyCanvasNode.tsx`, `apps/web/src/diagrams/palette.ts`, `apps/web/src/diagrams/palette.test.ts`, `apps/web/src/diagrams/stencils.ts`, `apps/web/src/diagrams/stencils.test.ts`, `apps/web/src/pages/DiagramEditorPage.tsx`, `apps/web/src/styles/index.css`, new `apps/web/src/diagrams/shapeGeometry.ts`, `shapeGeometry.test.ts`, `roundingControl.ts`, `cornerRounding.test.ts`.
+- **Mixed handover docs (both sessions):** `docs/handover/latest-session-report.md`, `docs/handover/development-handover.md`, `docs/handover/known-issues.md`, `docs/handover/project-status.md`, `docs/implementation/task-breakdown.md`.
+- **Exclude unless the owner opts in:** untracked `frontend-research.md`. Never stage `.env`, credentials, generated `dist/` output or screenshots.
+
+The command below stages both uncommitted slices together, since mixed code files contain both sessions' changes. A separate arrowheads-only commit would require owner hunk selection in the mixed paths.
+
+```bash
+git status --short --branch
+git diff --check
+git diff
+git ls-files --others --exclude-standard
+git remote get-url --push origin
+git rev-list --left-right --count HEAD...origin/main
+
+git add -- \
+  apps/api/src/diagrams/operations.ts \
+  apps/api/src/diagrams/validation.ts \
+  apps/api/test/diagram-document.unit.test.ts \
+  apps/api/test/diagrams-save.integration.test.ts \
+  apps/api/test/live-editor.integration.test.ts \
+  apps/api/test/revisions.integration.test.ts \
+  apps/web/src/api/diagrams.test.ts \
+  apps/web/src/api/diagrams.ts \
+  apps/web/src/api/revisions.test.ts \
+  apps/web/src/api/revisions.ts \
+  apps/web/src/diagrams/DiagramProperties.tsx \
+  apps/web/src/diagrams/ParleyCanvasNode.tsx \
+  apps/web/src/diagrams/cornerRounding.test.ts \
+  apps/web/src/diagrams/document.ts \
+  apps/web/src/diagrams/edgeArrowheads.test.ts \
+  apps/web/src/diagrams/edgeArrowheads.ts \
+  apps/web/src/diagrams/intents.ts \
+  apps/web/src/diagrams/palette.test.ts \
+  apps/web/src/diagrams/palette.ts \
+  apps/web/src/diagrams/properties.ts \
+  apps/web/src/diagrams/revisionComparison.ts \
+  apps/web/src/diagrams/roundingControl.ts \
+  apps/web/src/diagrams/shapeGeometry.test.ts \
+  apps/web/src/diagrams/shapeGeometry.ts \
+  apps/web/src/diagrams/stencils.test.ts \
+  apps/web/src/diagrams/stencils.ts \
+  apps/web/src/pages/DiagramEditorPage.tsx \
+  apps/web/src/realtime/messages.ts \
+  apps/web/src/realtime/model.ts \
+  apps/web/src/styles/index.css \
+  packages/shared/src/index.ts \
+  docs/handover/latest-session-report.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/project-status.md \
+  docs/implementation/task-breakdown.md
+
+git diff --cached --check
+git diff --cached --stat
+git diff --cached
+git commit -m "Add shapes, corner rounding, and connection arrowheads"
+git push origin main
+```
+
+---
+
+# Diamond and Parallelogram shapes with Corner rounding
+
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This focused session adds Diamond and Parallelogram to the existing Shapes & text group and a Corner rounding slider in Properties for Rectangle, Diamond and Parallelogram. It adds no new category, decision-tree mode, automatic branches, layout engine, database migration, dependency or second live write path. Existing edge labels still express Yes/No. No browser was operated or automated; all evidence is static markup, source assertions, unit, API/PostgreSQL integration and build output, not live browser interaction.
+
+## Changes
+
+- **Shapes:** `DiagramShapeVariant` now includes `diamond` and `parallelogram`. The Shapes & text picker lists Rectangle, Ellipse, Diamond and Parallelogram with distinct icons (Diamond uses the lucide glyph; Parallelogram uses a custom inline outline SVG). The Properties shape selector switches an editable shape among all four without changing ID, label, size, border color or connections. `shapeGeometry.ts` owns pure validation, outline paths and handle anchors; `ParleyCanvasNode.tsx` draws real SVG polygon outlines for Rectangle/Diamond/Parallelogram (custom stroke color included), keeps labels padded/legible, places handles on the visible outline (Parallelogram handles follow the slanted edge midpoints), and preserves dragging, corner resizing, Ellipse/Text/device rendering and mixed diagrams.
+- **Rounding contract and validation:** Optional integer `cornerRounding` (0–100, 0 sharp) is accepted on shape nodes only and rejected on Ellipse and non-shape nodes at shared/API/web document, HTTP parser, revision snapshot parser and realtime message/model boundaries. API node save/operation validation accepts `cornerRounding` on `node.patch` as an integer or `null`; rounding updates clear for `null` or `shape: "ellipse"`. No database migration was needed because the value stays inside the existing JSONB document.
+- **Slider and preview:** Properties shows a labeled, keyboard-accessible range slider with visible current value for Rectangle, Diamond and Parallelogram only, hidden for Ellipse and non-shapes. `roundingControl.ts` is a pure pointer/keyboard/cancel state machine: pointer drag previews locally and commits once on completed adjustment, Escape/cancel discards, target change or disappearance discards, and keyboard adjustment commits predictably. `DiagramEditorPage.tsx` applies the local preview only to the matching selected canvas node, clears it when stored state catches up or target/lock/preview changes, and reuses the existing live `node.patch` path and local Save path. Concurrent label/size edits are preserved because patches carry only changed fields. Switching to Ellipse emits clearing intent and serialization omits rounding.
+- **Legacy and revisions:** Legacy documents and snapshots without the field render sharp (0) and remain valid. Revision previews render the stored shape/rounding via the existing adapter; comparison includes Diamond/Parallelogram labels and adds a `Corner rounding` field when both nodes are shapes (Ellipse normalizes to 0). Old revision snapshots remain unchanged and sharp.
+
+## Confirmed automated verification
+
+- Unit/parser focused run passed **12 files / 252 tests**, including `cornerRounding.test.ts` (15 tests), `shapeGeometry.test.ts` (9), updated `palette.test.ts`/`stencils.test.ts`, `properties`, `document`, `revisionComparison`, `liveEditor`, `client`, HTTP diagram/revision parsers and `diagram-document.unit.test.ts` (27).
+- PostgreSQL integration run passed **3 files / 44 tests** on disposable `parley_test_shapes_rounding`: `diagrams-save.integration.test.ts` (21, including save/reload Diamond/Parallelogram/rounding, concurrent rounding+label preservation, invalid rounding/ellipse rejection, ellipse switch clearing), `live-editor.integration.test.ts` (8, including two signed-in editors syncing Diamond/Parallelogram, Yes edge, rounding 60/25, reload match and Ellipse switch clearing), `revisions.integration.test.ts` (15, including Before/After shape/rounding snapshots, later edits leaving old snapshots unchanged and old snapshot sharp rectangle).
+- Full gate passed: `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` **51 files / 725 tests** on fresh disposable `parley_test_shapes_rounding` (dropped afterward; prior baseline 49 files / 692 tests), `pnpm build` (existing Vite >500 kB React Flow chunk notice only) and `git diff --check`.
+- Not checked here: rendered canvas geometry, pointer-drag slider feel, keyboard slider focus/arrow behavior, two-profile live display, revision comparison presentation, custom border rendering, handle alignment and narrow/small-shape appearance in Firefox. No agent operated or automated a browser.
+
+## Review limit
+
+Runtime subagent spawning is unavailable in this harness (no spawn tool is exposed), so the requested read-only shape/rendering review, read-only persistence/realtime review and independent post-integration QA could not be delegated. The orchestrator performed direct source/test integration review; this is not independent QA. No browser was operated.
+
+## Owner Firefox checklist
+
+Use a disposable shared diagram and two signed-in profiles on the same build.
+
+1. **Draw shapes:** Open Add element → Shapes & text. Confirm Diamond and Parallelogram have distinct icons and add real canvas outlines. Draw a Diamond for a decision with labeled Yes/No connections (one Yes, one No) and a Parallelogram for an input/output branch. Confirm labels stay legible and handles align to the visible outline while resizing and while shapes are small/narrow.
+2. **Rounding:** Select the Diamond, Rectangle and Parallelogram in Properties. Confirm the labeled Corner rounding slider appears with its value visible and 0 gives sharp corners; try 0, a midpoint and maximum rounding. Resize a rounded shape small/narrow at maximum rounding and confirm the outline stays valid. Confirm Ellipse and device/Text nodes do not show the slider. Try a custom border color and confirm the stroke rounds with the outline.
+3. **Pointer and keyboard:** Drag the slider and confirm the outline previews during movement and settles as one committed change (no intermediate version churn). Use keyboard arrows/Home/End on the slider and confirm preview/commit behavior. Change target mid-drag or make the target disappear and confirm no stale preview applies to another node.
+4. **Persistence and sync:** Set nonzero rounding and confirm the final value appears after reload and in the second signed-in profile, along with the Diamond, Parallelogram, Yes/No connections and custom border. Save and reopen; switch the shape to Ellipse and confirm the saved document has no rounding leak on reload.
+5. **Revisions:** Capture Before, then change a shape and add nonzero rounding and capture After. Compare Before → After and confirm the shape/rounding change is identified. Open the Before revision preview and confirm it still shows the original sharp corners; older snapshots remain unchanged.
+
+## Git handoff
+
+Initial state: branch `main` at `3272ff9`, aligned with `origin/main` (0 ahead, 0 behind); push remote `git@github.com-personal:riffsmith/Parley.git`. Only pre-existing untracked `frontend-research.md` existed before this session. No agent staged, committed, pushed, created a branch/worktree or discarded changes. Code/test paths were clean at session start and are not mixed with earlier uncommitted slices.
+
+- **This session's new paths:** `apps/web/src/diagrams/cornerRounding.test.ts`, `apps/web/src/diagrams/roundingControl.ts`, `apps/web/src/diagrams/shapeGeometry.test.ts`, `apps/web/src/diagrams/shapeGeometry.ts`.
+- **This session's modified paths:** `apps/api/src/diagrams/operations.ts`, `apps/api/src/diagrams/validation.ts`, `apps/api/test/diagram-document.unit.test.ts`, `apps/api/test/diagrams-save.integration.test.ts`, `apps/api/test/live-editor.integration.test.ts`, `apps/api/test/revisions.integration.test.ts`, `apps/web/src/api/diagrams.test.ts`, `apps/web/src/api/diagrams.ts`, `apps/web/src/api/revisions.test.ts`, `apps/web/src/api/revisions.ts`, `apps/web/src/diagrams/DiagramProperties.tsx`, `apps/web/src/diagrams/ParleyCanvasNode.tsx`, `apps/web/src/diagrams/document.ts`, `apps/web/src/diagrams/intents.ts`, `apps/web/src/diagrams/palette.test.ts`, `apps/web/src/diagrams/palette.ts`, `apps/web/src/diagrams/properties.ts`, `apps/web/src/diagrams/revisionComparison.ts`, `apps/web/src/diagrams/stencils.test.ts`, `apps/web/src/diagrams/stencils.ts`, `apps/web/src/pages/DiagramEditorPage.tsx`, `apps/web/src/realtime/messages.ts`, `apps/web/src/realtime/model.ts`, `apps/web/src/styles/index.css`, `packages/shared/src/index.ts`.
+- **Handover docs updated by this session:** `docs/handover/latest-session-report.md`, `docs/handover/development-handover.md`, `docs/handover/known-issues.md`, `docs/handover/project-status.md`, `docs/implementation/task-breakdown.md`.
+- **Exclude unless the owner opts in:** untracked `frontend-research.md`. Never stage `.env`, credentials, generated `dist/` output or screenshots.
+
+The staging command below stages only this session's shapes/rounding slice and handover docs. It excludes `frontend-research.md`.
+
+```bash
+git status --short --branch
+git diff --check
+git diff
+git ls-files --others --exclude-standard
+git remote get-url --push origin
+git rev-list --left-right --count HEAD...origin/main
+
+git add -- \
+  apps/api/src/diagrams/operations.ts \
+  apps/api/src/diagrams/validation.ts \
+  apps/api/test/diagram-document.unit.test.ts \
+  apps/api/test/diagrams-save.integration.test.ts \
+  apps/api/test/live-editor.integration.test.ts \
+  apps/api/test/revisions.integration.test.ts \
+  apps/web/src/api/diagrams.test.ts \
+  apps/web/src/api/diagrams.ts \
+  apps/web/src/api/revisions.test.ts \
+  apps/web/src/api/revisions.ts \
+  apps/web/src/diagrams/DiagramProperties.tsx \
+  apps/web/src/diagrams/ParleyCanvasNode.tsx \
+  apps/web/src/diagrams/cornerRounding.test.ts \
+  apps/web/src/diagrams/document.ts \
+  apps/web/src/diagrams/intents.ts \
+  apps/web/src/diagrams/palette.test.ts \
+  apps/web/src/diagrams/palette.ts \
+  apps/web/src/diagrams/properties.ts \
+  apps/web/src/diagrams/revisionComparison.ts \
+  apps/web/src/diagrams/roundingControl.ts \
+  apps/web/src/diagrams/shapeGeometry.test.ts \
+  apps/web/src/diagrams/shapeGeometry.ts \
+  apps/web/src/diagrams/stencils.test.ts \
+  apps/web/src/diagrams/stencils.ts \
+  apps/web/src/pages/DiagramEditorPage.tsx \
+  apps/web/src/realtime/messages.ts \
+  apps/web/src/realtime/model.ts \
+  apps/web/src/styles/index.css \
+  packages/shared/src/index.ts \
+  docs/handover/latest-session-report.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/project-status.md \
+  docs/implementation/task-breakdown.md
+
+git diff --cached --check
+git diff --cached --stat
+git diff --cached
+git commit -m "Add Diamond and Parallelogram shapes with corner rounding"
+git push origin main
+```
+
+---
+
 # Auth screen visual polish
 
 Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This pass gives `/login` and `/register` one shared auth surface and focused accessibility fixes. It does not change workspace/editor screens, auth behavior, API, validation rules, session handling or route destinations. No new dependency, font, image asset, animation, CSS token or auth method was added. No browser was operated, automated or screenshotted; all automated evidence is Node-rendered static markup, source assertions, database integration tests and build output, not live browser interaction.

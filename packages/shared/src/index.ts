@@ -74,6 +74,9 @@ export const diagramLimits = {
   nodeMinHeight: 44,
   nodeMaxWidth: 2_000,
   nodeMaxHeight: 2_000,
+  // Bounded corner rounding scale for shape outlines; 0 is sharp.
+  cornerRoundingMin: 0,
+  cornerRoundingMax: 100,
   // PostgreSQL integer maximum minus one, leaving room for the next version.
   maxExpectedVersion: 2_147_483_646,
 } as const;
@@ -134,7 +137,8 @@ export type DiagramNodeType =
   | "load-balancer"
   | "component";
 
-export type DiagramShapeVariant = "rectangle" | "ellipse";
+export type DiagramShapeVariant =
+  "rectangle" | "ellipse" | "diamond" | "parallelogram";
 
 export type DiagramNodeSize = {
   width: number;
@@ -150,7 +154,11 @@ export type DiagramNode = {
   /** Preset color token or canonical uppercase #RRGGBB custom border color. */
   colorToken?: string;
   size?: DiagramNodeSize;
+  /** 0-100 corner rounding for Rectangle, Diamond and Parallelogram. */
+  cornerRounding?: number;
 };
+
+export type DiagramEdgeArrowhead = "none" | "arrow";
 
 export type DiagramEdge = {
   id: string;
@@ -159,6 +167,10 @@ export type DiagramEdge = {
   label?: string;
   /** Preset color token only; connections do not accept custom colors. */
   colorToken?: string;
+  /** Optional arrowhead at the source endpoint; absent means none. */
+  startArrowhead?: DiagramEdgeArrowhead;
+  /** Optional arrowhead at the target endpoint; absent means none. */
+  endArrowhead?: DiagramEdgeArrowhead;
 };
 
 export type DiagramDocument = {
@@ -405,13 +417,19 @@ type DiagramOperationPayloads = {
       Pick<DiagramNode, "label" | "shape" | "position" | "size">
     > & {
       colorToken?: string | null;
+      cornerRounding?: number | null;
     };
   };
   "node.delete": { id: string };
   "edge.create": { edge: DiagramEdge };
   "edge.patch": {
     id: string;
-    changes: { label?: string | null; colorToken?: string | null };
+    changes: {
+      label?: string | null;
+      colorToken?: string | null;
+      startArrowhead?: DiagramEdgeArrowhead | null;
+      endArrowhead?: DiagramEdgeArrowhead | null;
+    };
   };
   "edge.delete": { id: string };
 };

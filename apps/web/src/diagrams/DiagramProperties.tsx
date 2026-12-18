@@ -27,6 +27,27 @@ import {
   type PropertyTextState,
 } from "./propertyEditor.ts";
 import { stencils } from "./stencils.ts";
+import {
+  edgeArrowheadNames,
+  edgeArrowheadValues,
+  isEdgeArrowhead,
+} from "./edgeArrowheads.ts";
+import {
+  cornerRoundingForNode,
+  isShapeVariant,
+  shapeVariantNames,
+  shapeVariants,
+  supportsCornerRounding,
+} from "./shapeGeometry.ts";
+import {
+  beginRoundingPointer,
+  cancelRoundingPointer,
+  changeRoundingValue,
+  createRoundingControlState,
+  endRoundingPointer,
+  syncRoundingValue,
+  type RoundingControlState,
+} from "./roundingControl.ts";
 
 export function DiagramProperties({
   selection,
@@ -36,6 +57,7 @@ export function DiagramProperties({
   labelRef,
   suspendBlurCommitRef,
   onEdit,
+  onRoundingPreview,
   onReturn,
   onDraftChange,
 }: {
@@ -46,6 +68,7 @@ export function DiagramProperties({
   labelRef: Ref<HTMLTextAreaElement>;
   suspendBlurCommitRef: RefObject<boolean>;
   onEdit: (target: PropertyTarget, edit: PropertyEdit) => boolean;
+  onRoundingPreview: (target: PropertyTarget, value: number | null) => void;
   onReturn: () => void;
   onDraftChange: (dirty: boolean) => void;
 }) {
@@ -96,6 +119,7 @@ export function DiagramProperties({
           labelRef={labelRef}
           suspendBlurCommitRef={suspendBlurCommitRef}
           onEdit={onEdit}
+          onRoundingPreview={onRoundingPreview}
           onDraftChange={onDraftChange}
         />
       )}
@@ -117,6 +141,7 @@ function PropertyFields({
   labelRef,
   suspendBlurCommitRef,
   onEdit,
+  onRoundingPreview,
   onDraftChange,
 }: {
   selection: Extract<ReturnType<typeof diagramSelection>, { element: object }>;
@@ -125,6 +150,7 @@ function PropertyFields({
   labelRef: Ref<HTMLTextAreaElement>;
   suspendBlurCommitRef: RefObject<boolean>;
   onEdit: (target: PropertyTarget, edit: PropertyEdit) => boolean;
+  onRoundingPreview: (target: PropertyTarget, value: number | null) => void;
   onDraftChange: (dirty: boolean) => void;
 }) {
   const nodeData = selection.kind === "node" ? selection.element.data : null;
@@ -143,11 +169,35 @@ function PropertyFields({
         ? selection.element.label
         : "");
   const color = selection.element.data?.colorToken ?? "";
+  const startArrowhead =
+    selection.kind === "edge"
+      ? (selection.element.data?.startArrowhead ?? "none")
+      : "none";
+  const endArrowhead =
+    selection.kind === "edge"
+      ? (selection.element.data?.endArrowhead ?? "none")
+      : "none";
   const isNode = selection.kind === "node";
   const isCustomColor = isNode && isCanonicalHexColor(color);
   const isKnownColor = Object.hasOwn(propertyColors, color);
   const update = (edit: PropertyEdit) =>
     onEdit({ kind: selection.kind, id: selection.element.id }, edit);
+  const roundingTarget: PropertyTarget = {
+    kind: selection.kind,
+    id: selection.element.id,
+  };
+  const shapeVariant = nodeData?.shape ?? "rectangle";
+  const supportsRounding =
+    nodeData?.nodeType === "shape" && supportsCornerRounding(shapeVariant);
+  const externalRounding = supportsRounding
+    ? cornerRoundingForNode(shapeVariant, nodeData?.cornerRounding)
+    : 0;
+  const [roundingState, setRoundingState] = useState<RoundingControlState>(() =>
+    createRoundingControlState(externalRounding),
+  );
+  const roundingStateRef = useRef(roundingState);
+  roundingStateRef.current = roundingState;
+  const [pointerActive, setPointerActive] = useState(false);
 
   const [labelState, setLabelState] = useState<PropertyTextState>(() =>
     createPropertyTextState(externalLabel),
@@ -162,6 +212,96 @@ function PropertyFields({
   useEffect(() => {
     setLabelState((current) => syncPropertyText(current, externalLabel));
   }, [externalLabel]);
+
+  useEffect(() => {
+    setRoundingState((current) => {
+      const next = syncRoundingValue(current, externalRounding);
+      roundingStateRef.current = next;
+      return next;
+    });
+  }, [externalRounding]);
+
+  useEffect(() => {
+    return () => {
+      if (selection.kind === "node") {
+        onRoundingPreview({ kind: "node", id: selection.element.id }, null);
+      }
+    };
+  }, [onRoundingPreview, selection.kind, selection.element.id]);
+
+  function updateRoundingState(next: RoundingControlState): void {
+    roundingStateRef.current = next;
+    setRoundingState(next);
+  }
+
+  function discardRoundingPreview(): void {
+    updateRoundingState(createRoundingControlState(externalRounding));
+    onRoundingPreview(roundingTarget, null);
+  }
+
+  function commitRounding(value: number): void {
+    if (locked) {
+      discardRoundingPreview();
+      return;
+    }
+    if (update({ field: "cornerRounding", value })) {
+      return;
+    }
+    if (value === externalRounding) {
+      onRoundingPreview(roundingTarget, null);
+      return;
+    }
+    discardRoundingPreview();
+  }
+
+  function handleRoundingChange(value: number): void {
+    const result = changeRoundingValue(roundingStateRef.current, value);
+    if (result.state === roundingStateRef.current) {
+      return;
+    }
+    updateRoundingState(result.state);
+    onRoundingPreview(roundingTarget, result.state.value);
+    if (result.commit !== null) {
+      commitRounding(result.commit);
+    }
+  }
+
+  function finishRoundingPointer(commit: boolean): void {
+    if (!roundingStateRef.current.pointerActive) {
+      return;
+    }
+    setPointerActive(false);
+    if (!commit) {
+      const next = cancelRoundingPointer(roundingStateRef.current);
+      updateRoundingState(next);
+      onRoundingPreview(roundingTarget, null);
+      return;
+    }
+    const result = endRoundingPointer(roundingStateRef.current);
+    updateRoundingState(result.state);
+    if (result.commit === null) {
+      onRoundingPreview(roundingTarget, null);
+      return;
+    }
+    onRoundingPreview(roundingTarget, result.state.value);
+    commitRounding(result.commit);
+  }
+  const finishRoundingPointerRef = useRef(finishRoundingPointer);
+  finishRoundingPointerRef.current = finishRoundingPointer;
+
+  useEffect(() => {
+    if (!pointerActive) {
+      return;
+    }
+    const onPointerUp = () => finishRoundingPointerRef.current(true);
+    const onPointerCancel = () => finishRoundingPointerRef.current(false);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+    };
+  }, [pointerActive]);
 
   const labelDirty = labelState.value !== labelState.base;
   useEffect(() => {
@@ -292,6 +432,68 @@ function PropertyFields({
           {labelState.value.length} / {diagramLimits.labelMaxLength}
         </p>
       </div>
+      {selection.kind === "edge" ? (
+        <div className="grid gap-2">
+          <div>
+            <label
+              htmlFor="diagram-property-start-arrowhead"
+              className="parley-label"
+            >
+              Start
+            </label>
+            <select
+              id="diagram-property-start-arrowhead"
+              className="parley-input mt-1"
+              value={startArrowhead}
+              aria-describedby="diagram-property-arrowhead-help"
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (isEdgeArrowhead(value)) {
+                  update({ field: "startArrowhead", value });
+                }
+              }}
+            >
+              {edgeArrowheadValues.map((value) => (
+                <option key={value} value={value}>
+                  {edgeArrowheadNames[value]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="diagram-property-end-arrowhead"
+              className="parley-label"
+            >
+              End
+            </label>
+            <select
+              id="diagram-property-end-arrowhead"
+              className="parley-input mt-1"
+              value={endArrowhead}
+              aria-describedby="diagram-property-arrowhead-help"
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (isEdgeArrowhead(value)) {
+                  update({ field: "endArrowhead", value });
+                }
+              }}
+            >
+              {edgeArrowheadValues.map((value) => (
+                <option key={value} value={value}>
+                  {edgeArrowheadNames[value]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p
+            id="diagram-property-arrowhead-help"
+            className="text-helper text-text-secondary"
+          >
+            Start is the source; End is the target.
+          </p>
+        </div>
+      ) : null}
       {nodeType === "shape" ? (
         <label className="parley-label">
           Shape
@@ -300,15 +502,59 @@ function PropertyFields({
             value={nodeData?.shape ?? "rectangle"}
             onChange={(event) => {
               const value = event.currentTarget.value;
-              if (value === "rectangle" || value === "ellipse") {
+              if (isShapeVariant(value)) {
                 update({ field: "shape", value });
               }
             }}
           >
-            <option value="rectangle">Rectangle</option>
-            <option value="ellipse">Ellipse</option>
+            {shapeVariants.map((variant) => (
+              <option key={variant} value={variant}>
+                {shapeVariantNames[variant]}
+              </option>
+            ))}
           </select>
         </label>
+      ) : null}
+      {supportsRounding ? (
+        <div>
+          <div className="flex items-baseline justify-between gap-2">
+            <label htmlFor="diagram-property-rounding" className="parley-label">
+              Corner rounding
+            </label>
+            <output
+              htmlFor="diagram-property-rounding"
+              className="text-helper font-medium text-text-secondary"
+            >
+              {roundingState.value} / {diagramLimits.cornerRoundingMax}
+            </output>
+          </div>
+          <input
+            id="diagram-property-rounding"
+            type="range"
+            min={diagramLimits.cornerRoundingMin}
+            max={diagramLimits.cornerRoundingMax}
+            step={1}
+            value={roundingState.value}
+            disabled={locked}
+            aria-valuetext={
+              roundingState.value === 0
+                ? "0, sharp corners"
+                : `${roundingState.value} of ${diagramLimits.cornerRoundingMax}`
+            }
+            className="parley-range mt-1"
+            onPointerDown={() => {
+              const next = beginRoundingPointer(roundingStateRef.current);
+              updateRoundingState(next);
+              setPointerActive(true);
+            }}
+            onChange={(event) =>
+              handleRoundingChange(Number(event.currentTarget.value))
+            }
+          />
+          <p className="mt-1 text-helper text-text-secondary">
+            0 is sharp; {diagramLimits.cornerRoundingMax} is fully rounded.
+          </p>
+        </div>
       ) : null}
       {nodeType !== "text" ? (
         <div>

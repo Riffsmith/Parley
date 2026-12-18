@@ -5,6 +5,7 @@ import {
   type DiagramNode,
   type DiagramNodeType,
 } from "@parley/shared";
+import { edgeArrowheadLabel } from "./edgeArrowheads.ts";
 
 /**
  * Pure two-revision element comparison for the revision history UI (S9B).
@@ -21,9 +22,9 @@ export type RevisionElementKind = "node" | "edge";
 export type RevisionChangeType = "added" | "removed" | "changed";
 
 export type RevisionFieldDifference = {
-  /** Stable key: "type" | "label" | "position" | "size" | "shape" | "color" | "source" | "target" */
+  /** Stable key: node fields or edge source/target/label/color/startArrowhead/endArrowhead */
   field: string;
-  /** Human label: "Type" | "Label" | "Position" | "Size" | "Shape" | "Color" | "Source" | "Target" */
+  /** Human label for the field, for example "Start arrowhead". */
   label: string;
   /** Human-readable before value. */
   before: string;
@@ -88,6 +89,8 @@ const COLOR_TOKEN_LABELS: Readonly<Record<string, string>> = {
 const SHAPE_LABELS: Readonly<Record<string, string>> = {
   rectangle: "Rectangle",
   ellipse: "Ellipse",
+  diamond: "Diamond",
+  parallelogram: "Parallelogram",
 };
 
 function nodeTypeLabel(type: DiagramNodeType): string {
@@ -136,6 +139,19 @@ function shapeLabel(shape: string | undefined): string {
     return "None";
   }
   return SHAPE_LABELS[shape] ?? shape;
+}
+
+/** Rounded shapes without a stored value keep the legacy sharp 0 look. */
+function normalizedRounding(node: DiagramNode): number | undefined {
+  if (node.type !== "shape") {
+    return undefined;
+  }
+  const shape = node.shape ?? "rectangle";
+  return shape === "ellipse" ? 0 : (node.cornerRounding ?? 0);
+}
+
+function roundingLabel(value: number | undefined): string {
+  return value === undefined ? "None" : String(value);
 }
 
 function labelValue(label: string): string {
@@ -248,6 +264,18 @@ function diffNode(
       after: colorTokenLabel(after.colorToken),
     });
   }
+  if (before.type === "shape" && after.type === "shape") {
+    const beforeRounding = normalizedRounding(before);
+    const afterRounding = normalizedRounding(after);
+    if (beforeRounding !== afterRounding) {
+      fields.push({
+        field: "cornerRounding",
+        label: "Corner rounding",
+        before: roundingLabel(beforeRounding),
+        after: roundingLabel(afterRounding),
+      });
+    }
+  }
   return fields;
 }
 
@@ -291,6 +319,26 @@ function diffEdge(
       label: "Color",
       before: colorTokenLabel(before.colorToken),
       after: colorTokenLabel(after.colorToken),
+    });
+  }
+  const beforeStart = before.startArrowhead ?? "none";
+  const afterStart = after.startArrowhead ?? "none";
+  if (beforeStart !== afterStart) {
+    fields.push({
+      field: "startArrowhead",
+      label: "Start arrowhead",
+      before: edgeArrowheadLabel(beforeStart),
+      after: edgeArrowheadLabel(afterStart),
+    });
+  }
+  const beforeEnd = before.endArrowhead ?? "none";
+  const afterEnd = after.endArrowhead ?? "none";
+  if (beforeEnd !== afterEnd) {
+    fields.push({
+      field: "endArrowhead",
+      label: "End arrowhead",
+      before: edgeArrowheadLabel(beforeEnd),
+      after: edgeArrowheadLabel(afterEnd),
     });
   }
   return fields;

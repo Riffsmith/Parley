@@ -2,6 +2,7 @@ import {
   diagramLimits,
   type DiagramDocument,
   type DiagramEdge,
+  type DiagramEdgeArrowhead,
   type DiagramNode,
   type DiagramNodeSize,
   type DiagramNodeType,
@@ -9,6 +10,12 @@ import {
 } from "@parley/shared";
 import type { Edge, Node } from "@xyflow/react";
 import { isCanonicalHexColor } from "./borderColor.ts";
+import { isEdgeArrowhead } from "./edgeArrowheads.ts";
+import {
+  isShapeVariant,
+  isValidCornerRounding,
+  supportsCornerRounding,
+} from "./shapeGeometry.ts";
 
 /**
  * Browser-side adapter between the persisted v1 diagram document and React
@@ -23,12 +30,15 @@ export type ParleyNodeData = {
   shape?: DiagramShapeVariant;
   colorToken?: string;
   size?: DiagramNodeSize;
+  cornerRounding?: number;
 };
 
 export type ParleyNode = Node<ParleyNodeData, "parley">;
 
 export type ParleyEdgeData = {
   colorToken?: string;
+  startArrowhead?: DiagramEdgeArrowhead;
+  endArrowhead?: DiagramEdgeArrowhead;
 };
 
 export type ParleyEdge = Edge<ParleyEdgeData>;
@@ -51,8 +61,6 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "load-balancer",
   "component",
 ]);
-
-const SHAPE_VARIANTS: ReadonlySet<string> = new Set(["rectangle", "ellipse"]);
 
 // Mirrors the v1 color-token rule in the API validation.
 const COLOR_TOKEN_PATTERN = /^[a-z][a-z0-9-]*$/;
@@ -105,6 +113,9 @@ export function toFlowNode(node: DiagramNode): ParleyNode {
   if (node.size !== undefined) {
     data.size = { width: node.size.width, height: node.size.height };
   }
+  if (node.cornerRounding !== undefined) {
+    data.cornerRounding = node.cornerRounding;
+  }
   const flowNode: ParleyNode = {
     id: node.id,
     type: "parley",
@@ -138,6 +149,49 @@ export function setFlowEdgeLabel(
   return updated;
 }
 
+const DEFAULT_EDGE_STROKE = "var(--color-border-control)";
+
+/** Stroke color used by both the edge path and its arrowhead markers. */
+export function edgeStrokeColor(token: string | undefined): string {
+  return colorForToken(token) ?? DEFAULT_EDGE_STROKE;
+}
+
+function withEdgeMarkers(edge: ParleyEdge): ParleyEdge {
+  const updated = { ...edge };
+  const color = edgeStrokeColor(edge.data?.colorToken);
+  if (edge.data?.startArrowhead === "arrow") {
+    updated.markerStart = { type: "arrowclosed", color };
+  } else {
+    delete updated.markerStart;
+  }
+  if (edge.data?.endArrowhead === "arrow") {
+    updated.markerEnd = { type: "arrowclosed", color };
+  } else {
+    delete updated.markerEnd;
+  }
+  return updated;
+}
+
+export function setFlowEdgeArrowhead(
+  edge: ParleyEdge,
+  end: "start" | "end",
+  value: DiagramEdgeArrowhead,
+): ParleyEdge {
+  const data = { ...edge.data };
+  if (end === "start") {
+    if (value === "none") {
+      delete data.startArrowhead;
+    } else {
+      data.startArrowhead = value;
+    }
+  } else if (value === "none") {
+    delete data.endArrowhead;
+  } else {
+    data.endArrowhead = value;
+  }
+  return withEdgeMarkers({ ...edge, data });
+}
+
 export function setFlowEdgeColor(
   edge: ParleyEdge,
   token: string | undefined,
@@ -156,7 +210,7 @@ export function setFlowEdgeColor(
   } else {
     style.stroke = stroke;
   }
-  return { ...edge, data, style };
+  return withEdgeMarkers({ ...edge, data, style });
 }
 
 function toFlowEdge(edge: DiagramEdge): ParleyEdge {
@@ -170,6 +224,16 @@ function toFlowEdge(edge: DiagramEdge): ParleyEdge {
   }
   if (edge.colorToken !== undefined) {
     flowEdge = setFlowEdgeColor(flowEdge, edge.colorToken);
+  }
+  const data = { ...flowEdge.data };
+  if (isEdgeArrowhead(edge.startArrowhead)) {
+    data.startArrowhead = edge.startArrowhead;
+  }
+  if (isEdgeArrowhead(edge.endArrowhead)) {
+    data.endArrowhead = edge.endArrowhead;
+  }
+  if (data.startArrowhead !== undefined || data.endArrowhead !== undefined) {
+    flowEdge = withEdgeMarkers({ ...flowEdge, data });
   }
   return flowEdge;
 }
@@ -195,10 +259,15 @@ function toDiagramNode(node: ParleyNode): DiagramNode {
     label: typeof node.data.label === "string" ? node.data.label : "",
   };
   if (type === "shape") {
-    diagramNode.shape =
-      node.data.shape !== undefined && SHAPE_VARIANTS.has(node.data.shape)
-        ? node.data.shape
-        : "rectangle";
+    diagramNode.shape = isShapeVariant(node.data.shape)
+      ? node.data.shape
+      : "rectangle";
+    if (
+      supportsCornerRounding(diagramNode.shape) &&
+      isValidCornerRounding(node.data.cornerRounding)
+    ) {
+      diagramNode.cornerRounding = node.data.cornerRounding;
+    }
   }
   if (typeof node.data.colorToken === "string") {
     diagramNode.colorToken = node.data.colorToken;
@@ -223,6 +292,12 @@ function toDiagramEdge(edge: ParleyEdge): DiagramEdge {
   }
   if (typeof edge.data?.colorToken === "string") {
     diagramEdge.colorToken = edge.data.colorToken;
+  }
+  if (isEdgeArrowhead(edge.data?.startArrowhead)) {
+    diagramEdge.startArrowhead = edge.data.startArrowhead;
+  }
+  if (isEdgeArrowhead(edge.data?.endArrowhead)) {
+    diagramEdge.endArrowhead = edge.data.endArrowhead;
   }
   return diagramEdge;
 }
@@ -404,11 +479,23 @@ export function documentValidationMessage(
       return `Node sizes must be between ${diagramLimits.nodeMinWidth}×${diagramLimits.nodeMinHeight} and ${diagramLimits.nodeMaxWidth}×${diagramLimits.nodeMaxHeight}.`;
     }
     if (node.type === "shape") {
-      if (node.shape === undefined || !SHAPE_VARIANTS.has(node.shape)) {
-        return "Shapes must be rectangles or ellipses.";
+      if (node.shape === undefined || !isShapeVariant(node.shape)) {
+        return "Shapes must be rectangles, ellipses, diamonds or parallelograms.";
+      }
+      if (node.shape === "ellipse" && node.cornerRounding !== undefined) {
+        return "Ellipse nodes cannot have corner rounding.";
+      }
+      if (
+        node.cornerRounding !== undefined &&
+        !isValidCornerRounding(node.cornerRounding)
+      ) {
+        return `Corner rounding must be a whole number between ${diagramLimits.cornerRoundingMin} and ${diagramLimits.cornerRoundingMax}.`;
       }
     } else if (node.shape !== undefined) {
       return "Only shape nodes can have a shape variant.";
+    }
+    if (node.type !== "shape" && node.cornerRounding !== undefined) {
+      return "Only shape nodes can have corner rounding.";
     }
     if (
       node.colorToken !== undefined &&
@@ -442,6 +529,13 @@ export function documentValidationMessage(
       !isColorTokenWithinLimit(edge.colorToken)
     ) {
       return "A color token is invalid.";
+    }
+    if (
+      (edge.startArrowhead !== undefined &&
+        !isEdgeArrowhead(edge.startArrowhead)) ||
+      (edge.endArrowhead !== undefined && !isEdgeArrowhead(edge.endArrowhead))
+    ) {
+      return "Edge arrowheads must be none or arrow.";
     }
   }
 

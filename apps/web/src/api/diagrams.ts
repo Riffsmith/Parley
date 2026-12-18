@@ -8,11 +8,15 @@ import {
   type DiagramNode,
   type DiagramNodeType,
   type DiagramResponse,
-  type DiagramShapeVariant,
   type DiagramSummary,
   type SaveDiagramRequest,
 } from "@parley/shared";
 import { apiRequest, type ApiResult } from "./client.ts";
+import {
+  isShapeVariant,
+  isValidCornerRounding,
+} from "../diagrams/shapeGeometry.ts";
+import { isEdgeArrowhead } from "../diagrams/edgeArrowheads.ts";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,8 +34,6 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "load-balancer",
   "component",
 ]);
-
-const SHAPE_VARIANTS: ReadonlySet<string> = new Set(["rectangle", "ellipse"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,10 +83,20 @@ function parseDiagramNode(value: unknown): DiagramNode {
     label: value.label,
   };
   if (value.shape !== undefined) {
-    if (typeof value.shape !== "string" || !SHAPE_VARIANTS.has(value.shape)) {
+    if (!isShapeVariant(value.shape)) {
       throw new Error("Invalid diagram node shape");
     }
-    node.shape = value.shape as DiagramShapeVariant;
+    node.shape = value.shape;
+  }
+  if (value.cornerRounding !== undefined) {
+    if (
+      node.shape === undefined ||
+      node.shape === "ellipse" ||
+      !isValidCornerRounding(value.cornerRounding)
+    ) {
+      throw new Error("Invalid diagram node corner rounding");
+    }
+    node.cornerRounding = value.cornerRounding;
   }
   if (value.colorToken !== undefined) {
     if (typeof value.colorToken !== "string") {
@@ -123,6 +135,18 @@ function parseDiagramEdge(value: unknown): DiagramEdge {
       throw new Error("Invalid diagram edge color");
     }
     edge.colorToken = value.colorToken;
+  }
+  if (value.startArrowhead !== undefined) {
+    if (!isEdgeArrowhead(value.startArrowhead)) {
+      throw new Error("Invalid diagram edge start arrowhead");
+    }
+    edge.startArrowhead = value.startArrowhead;
+  }
+  if (value.endArrowhead !== undefined) {
+    if (!isEdgeArrowhead(value.endArrowhead)) {
+      throw new Error("Invalid diagram edge end arrowhead");
+    }
+    edge.endArrowhead = value.endArrowhead;
   }
   return edge;
 }

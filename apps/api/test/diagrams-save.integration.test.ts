@@ -1033,6 +1033,256 @@ describe("committed diagram operations", () => {
     expect(unchanged.document).toEqual(cleared.document);
   });
 
+  test("sets, preserves and clears endpoint arrowheads on connections", async () => {
+    const { workspace, owner, start, apply, read } = await fixture();
+    const startEdge = start.document.edges[0]!;
+    await apply({
+      opId: "start-arrow",
+      kind: "edge.patch",
+      payload: { id: startEdge.id, changes: { startArrowhead: "arrow" } },
+    });
+    let current = await read();
+    expect(current.document.edges[0]).toEqual({
+      ...startEdge,
+      startArrowhead: "arrow",
+    });
+
+    await apply({
+      opId: "end-arrow",
+      kind: "edge.patch",
+      payload: { id: startEdge.id, changes: { endArrowhead: "arrow" } },
+    });
+    current = await read();
+    expect(current.document.edges[0]).toEqual({
+      ...startEdge,
+      startArrowhead: "arrow",
+      endArrowhead: "arrow",
+    });
+
+    await apply({
+      opId: "edge-color",
+      kind: "edge.patch",
+      payload: { id: startEdge.id, changes: { colorToken: "accent" } },
+    });
+    await apply({
+      opId: "clear-start-arrow",
+      kind: "edge.patch",
+      payload: { id: startEdge.id, changes: { startArrowhead: null } },
+    });
+    current = await read();
+    expect(current.document.edges[0]).toEqual({
+      ...startEdge,
+      colorToken: "accent",
+      endArrowhead: "arrow",
+    });
+
+    await expect(
+      apply({
+        opId: "bad-arrow",
+        kind: "edge.patch",
+        payload: { id: startEdge.id, changes: { endArrowhead: "triangle" } },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+
+    const arrowEdge = {
+      ...startEdge,
+      startArrowhead: "arrow" as const,
+      endArrowhead: "arrow" as const,
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      {
+        schemaVersion: 1,
+        version: current.version,
+        nodes: current.document.nodes,
+        edges: [arrowEdge],
+      },
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = savedResponse.json<{ diagram: DiagramDetail }>().diagram;
+    expect(saved.document.edges).toEqual([arrowEdge]);
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json<{ diagram: DiagramDetail }>().diagram.document).toEqual(
+      saved.document,
+    );
+
+    const invalidSave = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      {
+        schemaVersion: 1,
+        version: saved.version,
+        nodes: saved.document.nodes,
+        edges: [{ ...arrowEdge, endArrowhead: "triangle" as never }],
+      },
+    );
+    expect(invalidSave.statusCode).toBe(400);
+  });
+
+  test("saves and reloads Diamond, Parallelogram and rounding and preserves concurrent fields", async () => {
+    const { workspace, owner, member, start } = await fixture();
+    const submitted: DiagramDocument = {
+      schemaVersion: 1,
+      version: start.version,
+      nodes: [
+        {
+          id: "n-decision",
+          type: "shape",
+          shape: "diamond",
+          position: { x: 0, y: 0 },
+          label: "Timed out?",
+          colorToken: "#12A4D9",
+          size: { width: 200, height: 110 },
+          cornerRounding: 50,
+        },
+        {
+          id: "n-input",
+          type: "shape",
+          shape: "parallelogram",
+          position: { x: 260, y: 0 },
+          label: "Retry attempt",
+          size: { width: 200, height: 80 },
+          cornerRounding: 0,
+        },
+      ],
+      edges: [
+        {
+          id: "e-yes",
+          source: "n-decision",
+          target: "n-input",
+          label: "Yes",
+        },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      submitted,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = savedResponse.json<{ diagram: DiagramDetail }>().diagram;
+    expect(saved.document).toEqual({
+      ...submitted,
+      version: start.version + 1,
+    });
+
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json<{ diagram: DiagramDetail }>().diagram.document).toEqual(
+      saved.document,
+    );
+
+    const apply = (input: unknown, actorId = owner.user.id) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          actorId,
+          workspaceId: workspace.id,
+          diagramId: start.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "round-diamond",
+      kind: "node.patch",
+      payload: {
+        id: "n-decision",
+        changes: { cornerRounding: 80 },
+      },
+    });
+    await apply(
+      {
+        opId: "rename-diamond",
+        kind: "node.patch",
+        payload: {
+          id: "n-decision",
+          changes: { label: "Timed out after retry?" },
+        },
+      },
+      member.user.id,
+    );
+    const patched = await readDiagramRow(start.id);
+    expect(patched.document.nodes[0]).toEqual({
+      ...submitted.nodes[0],
+      label: "Timed out after retry?",
+      cornerRounding: 80,
+    });
+    expect(patched.document.nodes[1]).toEqual(submitted.nodes[1]);
+    expect(patched.document.edges).toEqual(submitted.edges);
+
+    await expect(
+      apply({
+        opId: "bad-rounding",
+        kind: "node.patch",
+        payload: { id: "n-decision", changes: { cornerRounding: 101 } },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    await expect(
+      apply({
+        opId: "round-ellipse",
+        kind: "node.patch",
+        payload: {
+          id: "n-input",
+          changes: { shape: "ellipse", cornerRounding: 20 },
+        },
+      }),
+    ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+
+    await apply({
+      opId: "switch-ellipse",
+      kind: "node.patch",
+      payload: {
+        id: "n-decision",
+        changes: { shape: "ellipse", cornerRounding: null },
+      },
+    });
+    const switched = await readDiagramRow(start.id);
+    expect(switched.document.nodes[0]).toEqual({
+      id: "n-decision",
+      type: "shape",
+      shape: "ellipse",
+      position: { x: 0, y: 0 },
+      label: "Timed out after retry?",
+      colorToken: "#12A4D9",
+      size: { width: 200, height: 110 },
+    });
+
+    const invalidSave = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      {
+        schemaVersion: 1,
+        version: switched.version,
+        nodes: [
+          {
+            id: "n-bad",
+            type: "shape",
+            shape: "ellipse",
+            position: { x: 0, y: 0 },
+            label: "Bad",
+            cornerRounding: 30,
+          },
+        ],
+        edges: [],
+      },
+    );
+    expect(invalidSave.statusCode).toBe(400);
+  });
+
   test("saves and reloads Client and Load balancer identities with mixed legacy connections", async () => {
     const { workspace, owner, start } = await fixture();
     const submitted: DiagramDocument = {

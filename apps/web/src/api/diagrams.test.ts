@@ -401,6 +401,141 @@ describe("diagram nested retrieval API", () => {
     }
   });
 
+  test("accepts endpoint arrowheads on diagram edges and rejects invalid values", async () => {
+    const edge = {
+      id: "edge-1",
+      source: "node-1",
+      target: "node-2",
+      label: "Yes",
+      colorToken: "accent",
+      startArrowhead: "arrow",
+      endArrowhead: "none",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: {
+              ...EMPTY_DOCUMENT,
+              version: 3,
+              nodes: DOCUMENT_WITH_ELEMENTS.nodes,
+              edges: [edge],
+            },
+          },
+        }),
+      ),
+    );
+    const valid = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.data.diagram.document.edges).toEqual([edge]);
+    }
+
+    for (const invalid of ["triangle", "", null, 1, true]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            diagram: {
+              ...DIAGRAM_SUMMARY,
+              version: 3,
+              document: {
+                ...EMPTY_DOCUMENT,
+                version: 3,
+                nodes: DOCUMENT_WITH_ELEMENTS.nodes,
+                edges: [{ ...edge, endArrowhead: invalid }],
+              },
+            },
+          }),
+        ),
+      );
+      expect((await getDiagram(WORKSPACE_ID, DIAGRAM_ID)).ok).toBe(false);
+    }
+  });
+
+  test("accepts Diamond, Parallelogram and corner rounding and rejects invalid values", async () => {
+    const validNodes = [
+      {
+        id: "node-diamond",
+        type: "shape",
+        shape: "diamond",
+        position: { x: 0, y: 0 },
+        label: "Decision",
+        cornerRounding: 50,
+      },
+      {
+        id: "node-parallelogram",
+        type: "shape",
+        shape: "parallelogram",
+        position: { x: 180, y: 0 },
+        label: "Input",
+        cornerRounding: 0,
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: {
+              ...EMPTY_DOCUMENT,
+              version: 3,
+              nodes: validNodes,
+            },
+          },
+        }),
+      ),
+    );
+    const valid = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.data.diagram.document.nodes).toEqual(validNodes);
+    }
+
+    const invalidNodes = [
+      [{ ...validNodes[0]!, cornerRounding: 101 }],
+      [
+        {
+          id: "node-ellipse",
+          type: "shape",
+          shape: "ellipse",
+          position: { x: 0, y: 0 },
+          label: "Ellipse",
+          cornerRounding: 20,
+        },
+      ],
+      [
+        {
+          id: "node-router",
+          type: "router",
+          position: { x: 0, y: 0 },
+          label: "Router",
+          cornerRounding: 20,
+        },
+      ],
+    ];
+    for (const nodes of invalidNodes) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            diagram: {
+              ...DIAGRAM_SUMMARY,
+              version: 3,
+              document: { ...EMPTY_DOCUMENT, version: 3, nodes },
+            },
+          }),
+        ),
+      );
+      expect((await getDiagram(WORKSPACE_ID, DIAGRAM_ID)).ok).toBe(false);
+    }
+  });
+
   test("maps outsider and mismatched-pair 404s identically", async () => {
     vi.stubGlobal(
       "fetch",

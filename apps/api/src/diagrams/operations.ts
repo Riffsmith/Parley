@@ -55,8 +55,12 @@ export function applyOperation(
       if (kind === "node.move") {
         nodes[index] = { ...node, position: payload.position };
       } else {
-        const { colorToken, position, size, ...changes } = payload.changes;
+        const { colorToken, position, size, cornerRounding, ...changes } =
+          payload.changes;
         if (changes.shape !== undefined && node.type !== "shape") {
+          throw new InvalidDiagramMutationError();
+        }
+        if (cornerRounding !== undefined && node.type !== "shape") {
           throw new InvalidDiagramMutationError();
         }
         const updated = { ...node, ...changes };
@@ -68,6 +72,18 @@ export function applyOperation(
         }
         if (colorToken === null) delete updated.colorToken;
         else if (colorToken !== undefined) updated.colorToken = colorToken;
+        if (changes.shape === "ellipse") {
+          delete updated.cornerRounding;
+        }
+        if (cornerRounding === null) {
+          delete updated.cornerRounding;
+        } else if (cornerRounding !== undefined) {
+          const shape = changes.shape ?? node.shape;
+          if (shape === undefined || shape === "ellipse") {
+            throw new InvalidDiagramMutationError();
+          }
+          updated.cornerRounding = cornerRounding;
+        }
         nodes[index] = updated;
       }
       break;
@@ -80,12 +96,21 @@ export function applyOperation(
       if (kind === "edge.delete") {
         edges.splice(index, 1);
       } else {
-        const { label, colorToken } = payload.changes;
+        const { label, colorToken, startArrowhead, endArrowhead } =
+          payload.changes;
         const updated = { ...edge };
         if (label === null) delete updated.label;
         else if (label !== undefined) updated.label = label;
         if (colorToken === null) delete updated.colorToken;
         else if (colorToken !== undefined) updated.colorToken = colorToken;
+        if (startArrowhead === null) delete updated.startArrowhead;
+        else if (startArrowhead !== undefined) {
+          updated.startArrowhead = startArrowhead;
+        }
+        if (endArrowhead === null) delete updated.endArrowhead;
+        else if (endArrowhead !== undefined) {
+          updated.endArrowhead = endArrowhead;
+        }
         edges[index] = updated;
       }
       break;

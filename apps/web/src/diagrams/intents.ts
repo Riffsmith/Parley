@@ -6,6 +6,11 @@ import {
   propertyColors,
   type PropertyEdit,
 } from "./properties.ts";
+import { isEdgeArrowhead } from "./edgeArrowheads.ts";
+import {
+  isValidCornerRounding,
+  supportsCornerRounding,
+} from "./shapeGeometry.ts";
 
 /**
  * Pure mapping from editor actions to the seven S5A operation intents. The
@@ -98,9 +103,30 @@ export function nodePropertyIntent(
     if (node.type !== "shape" || node.shape === edit.value) {
       return null;
     }
+    const changes: {
+      shape: NonNullable<DiagramNode["shape"]>;
+      cornerRounding?: null;
+    } = { shape: edit.value };
+    if (edit.value === "ellipse" && node.cornerRounding !== undefined) {
+      changes.cornerRounding = null;
+    }
     return {
       kind: "node.patch",
-      payload: { id: node.id, changes: { shape: edit.value } },
+      payload: { id: node.id, changes },
+    };
+  }
+  if (edit.field === "cornerRounding") {
+    if (
+      node.type !== "shape" ||
+      !supportsCornerRounding(node.shape ?? "rectangle") ||
+      !isValidCornerRounding(edit.value) ||
+      (node.cornerRounding ?? 0) === edit.value
+    ) {
+      return null;
+    }
+    return {
+      kind: "node.patch",
+      payload: { id: node.id, changes: { cornerRounding: edit.value } },
     };
   }
   if (
@@ -119,8 +145,24 @@ export function edgePropertyIntent(
   edge: DiagramEdge,
   edit: PropertyEdit,
 ): DiagramOperationInput | null {
-  if (edit.field === "shape") {
+  if (edit.field === "shape" || edit.field === "cornerRounding") {
     return null;
+  }
+  if (edit.field === "startArrowhead" || edit.field === "endArrowhead") {
+    if (!isEdgeArrowhead(edit.value)) {
+      return null;
+    }
+    if ((edge[edit.field] ?? "none") === edit.value) {
+      return null;
+    }
+    const changes =
+      edit.field === "startArrowhead"
+        ? { startArrowhead: edit.value === "none" ? null : edit.value }
+        : { endArrowhead: edit.value === "none" ? null : edit.value };
+    return {
+      kind: "edge.patch",
+      payload: { id: edge.id, changes },
+    };
   }
   if (edit.field === "label") {
     const current = edge.label ?? "";

@@ -25,6 +25,8 @@ describe("stencil creation", () => {
     ["component", "component", "Component", undefined],
     ["rectangle", "shape", "Rectangle", "rectangle"],
     ["ellipse", "shape", "Ellipse", "ellipse"],
+    ["diamond", "shape", "Diamond", "diamond"],
+    ["parallelogram", "shape", "Parallelogram", "parallelogram"],
     ["text", "text", "Text", undefined],
   ] as const)(
     "persists and reloads %s with its defaults",

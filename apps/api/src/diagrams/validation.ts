@@ -29,6 +29,8 @@ export const DIAGRAM_NODE_MIN_WIDTH = 96;
 export const DIAGRAM_NODE_MIN_HEIGHT = 44;
 export const DIAGRAM_NODE_MAX_WIDTH = 2_000;
 export const DIAGRAM_NODE_MAX_HEIGHT = 2_000;
+export const DIAGRAM_CORNER_ROUNDING_MIN = 0;
+export const DIAGRAM_CORNER_ROUNDING_MAX = 100;
 export const DIAGRAM_MAX_EXPECTED_VERSION = 2_147_483_646;
 
 // Diagram document v1 vocabulary. Mirrors DiagramNodeType and
@@ -46,7 +48,13 @@ const NODE_TYPES: readonly string[] = [
   "load-balancer",
   "component",
 ];
-const SHAPE_VARIANTS: readonly string[] = ["rectangle", "ellipse"];
+const SHAPE_VARIANTS: readonly string[] = [
+  "rectangle",
+  "ellipse",
+  "diamond",
+  "parallelogram",
+];
+const EDGE_ARROWHEADS: readonly string[] = ["none", "arrow"];
 // Bounded presentation token: lowercase word with optional dashes.
 const COLOR_TOKEN_PATTERN = /^[a-z][a-z0-9-]*$/;
 // Custom node border colors are stored only in canonical uppercase #RRGGBB.
@@ -54,6 +62,19 @@ const NODE_COLOR_HEX_PATTERN = /^#[0-9A-F]{6}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidCornerRounding(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= DIAGRAM_CORNER_ROUNDING_MIN &&
+    value <= DIAGRAM_CORNER_ROUNDING_MAX
+  );
+}
+
+function isValidEdgeArrowhead(value: unknown): value is "none" | "arrow" {
+  return typeof value === "string" && EDGE_ARROWHEADS.includes(value);
 }
 
 export function validateDiagramNameInput(
@@ -240,7 +261,7 @@ function validateNodeEntry(
   // contract (UI state such as selected, data, width) is rejected.
   const allowedKeys = ["id", "type", "position", "label", "colorToken", "size"];
   if (entry.type === "shape") {
-    allowedKeys.push("shape");
+    allowedKeys.push("shape", "cornerRounding");
   }
   reportUnknownKeys(entry, allowedKeys, path, fieldErrors);
 
@@ -261,8 +282,19 @@ function validateNodeEntry(
       typeof entry.shape !== "string" ||
       !SHAPE_VARIANTS.includes(entry.shape)
     ) {
-      fieldErrors[`${path}.shape`] = "Shapes must be rectangle or ellipse.";
+      fieldErrors[`${path}.shape`] =
+        "Shapes must be rectangle, ellipse, diamond or parallelogram.";
       ok = false;
+    } else if (entry.cornerRounding !== undefined) {
+      if (entry.shape === "ellipse") {
+        fieldErrors[`${path}.cornerRounding`] =
+          "Ellipse nodes cannot have corner rounding.";
+        ok = false;
+      } else if (!isValidCornerRounding(entry.cornerRounding)) {
+        fieldErrors[`${path}.cornerRounding`] =
+          `Corner rounding must be a whole number between ${DIAGRAM_CORNER_ROUNDING_MIN} and ${DIAGRAM_CORNER_ROUNDING_MAX}.`;
+        ok = false;
+      }
     }
   }
   if (entry.colorToken !== undefined) {
@@ -294,6 +326,9 @@ function validateNodeEntry(
   // on any other type was already rejected as unsupported.
   if (entry.type === "shape") {
     node.shape = entry.shape as NonNullable<DiagramNode["shape"]>;
+    if (entry.shape !== "ellipse" && entry.cornerRounding !== undefined) {
+      node.cornerRounding = entry.cornerRounding as number;
+    }
   }
   if (entry.colorToken !== undefined) {
     node.colorToken = entry.colorToken as string;
@@ -321,7 +356,15 @@ function validateEdgeEntry(
   }
   reportUnknownKeys(
     entry,
-    ["id", "source", "target", "label", "colorToken"],
+    [
+      "id",
+      "source",
+      "target",
+      "label",
+      "colorToken",
+      "startArrowhead",
+      "endArrowhead",
+    ],
     path,
     fieldErrors,
   );
@@ -356,6 +399,16 @@ function validateEdgeEntry(
       ok = false;
     }
   }
+  for (const arrowhead of ["startArrowhead", "endArrowhead"] as const) {
+    if (
+      entry[arrowhead] !== undefined &&
+      !isValidEdgeArrowhead(entry[arrowhead])
+    ) {
+      fieldErrors[`${path}.${arrowhead}`] =
+        "Edge arrowheads must be none or arrow.";
+      ok = false;
+    }
+  }
   if (!ok) {
     return null;
   }
@@ -370,6 +423,12 @@ function validateEdgeEntry(
   }
   if (entry.colorToken !== undefined) {
     edge.colorToken = entry.colorToken as string;
+  }
+  if (entry.startArrowhead !== undefined) {
+    edge.startArrowhead = entry.startArrowhead as "none" | "arrow";
+  }
+  if (entry.endArrowhead !== undefined) {
+    edge.endArrowhead = entry.endArrowhead as "none" | "arrow";
   }
   return edge;
 }
@@ -640,16 +699,35 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
       const { changes } = payload;
       const keys =
         kind === "node.patch"
-          ? ["label", "shape", "colorToken", "position", "size"]
-          : ["label", "colorToken"];
+          ? [
+              "label",
+              "shape",
+              "colorToken",
+              "position",
+              "size",
+              "cornerRounding",
+            ]
+          : ["label", "colorToken", "startArrowhead", "endArrowhead"];
       if (Object.keys(changes).length > 0 && hasOnlyKeys(changes, keys)) {
-        const { label, colorToken, shape, position, size } = changes;
+        const {
+          label,
+          colorToken,
+          shape,
+          position,
+          size,
+          cornerRounding,
+          startArrowhead,
+          endArrowhead,
+        } = changes;
         const patch: {
           label?: string;
           colorToken?: string | null;
-          shape?: "rectangle" | "ellipse";
+          shape?: NonNullable<DiagramNode["shape"]>;
           position?: DiagramNode["position"];
           size?: NonNullable<DiagramNode["size"]>;
+          cornerRounding?: number | null;
+          startArrowhead?: "none" | "arrow" | null;
+          endArrowhead?: "none" | "arrow" | null;
         } = {};
         if (Object.hasOwn(changes, "colorToken")) {
           if (
@@ -663,10 +741,34 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
           patch.colorToken = colorToken as string | null;
         }
         if (Object.hasOwn(changes, "shape")) {
-          if (shape !== "rectangle" && shape !== "ellipse") {
+          if (typeof shape !== "string" || !SHAPE_VARIANTS.includes(shape)) {
             throw new InvalidDiagramMutationError();
           }
-          patch.shape = shape;
+          patch.shape = shape as NonNullable<DiagramNode["shape"]>;
+        }
+        if (kind === "node.patch" && Object.hasOwn(changes, "cornerRounding")) {
+          if (
+            cornerRounding !== null &&
+            !isValidCornerRounding(cornerRounding)
+          ) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.cornerRounding = cornerRounding as number | null;
+        }
+        if (kind === "edge.patch" && Object.hasOwn(changes, "startArrowhead")) {
+          if (
+            startArrowhead !== null &&
+            !isValidEdgeArrowhead(startArrowhead)
+          ) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.startArrowhead = startArrowhead as "none" | "arrow" | null;
+        }
+        if (kind === "edge.patch" && Object.hasOwn(changes, "endArrowhead")) {
+          if (endArrowhead !== null && !isValidEdgeArrowhead(endArrowhead)) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.endArrowhead = endArrowhead as "none" | "arrow" | null;
         }
         if (kind === "node.patch" && Object.hasOwn(changes, "position")) {
           if (
@@ -694,23 +796,48 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
             height: (size.height as number) + 0,
           };
         }
+        let edgeLabelNull = false;
         if (Object.hasOwn(changes, "label")) {
           if (kind === "edge.patch" && label === null) {
-            return {
-              opId,
-              kind,
-              payload: { id, changes: { ...patch, label } },
-            };
+            edgeLabelNull = true;
+          } else {
+            if (
+              typeof label !== "string" ||
+              !validateLabel(label, true, "label", errors)
+            ) {
+              throw new InvalidDiagramMutationError();
+            }
+            patch.label = label;
           }
-          if (
-            typeof label !== "string" ||
-            !validateLabel(label, true, "label", errors)
-          ) {
-            throw new InvalidDiagramMutationError();
-          }
-          patch.label = label;
         }
-        return { opId, kind, payload: { id, changes: patch } };
+        if (kind === "node.patch") {
+          return { opId, kind, payload: { id, changes: patch } };
+        }
+        const edgeChanges: {
+          label?: string | null;
+          colorToken?: string | null;
+          startArrowhead?: "none" | "arrow" | null;
+          endArrowhead?: "none" | "arrow" | null;
+        } = {};
+        if (patch.colorToken !== undefined) {
+          edgeChanges.colorToken = patch.colorToken;
+        }
+        if (edgeLabelNull) {
+          edgeChanges.label = null;
+        } else if (patch.label !== undefined) {
+          edgeChanges.label = patch.label;
+        }
+        if (patch.startArrowhead !== undefined) {
+          edgeChanges.startArrowhead = patch.startArrowhead;
+        }
+        if (patch.endArrowhead !== undefined) {
+          edgeChanges.endArrowhead = patch.endArrowhead;
+        }
+        return {
+          opId,
+          kind: "edge.patch",
+          payload: { id, changes: edgeChanges },
+        };
       }
     }
   }
