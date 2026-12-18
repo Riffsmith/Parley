@@ -361,7 +361,7 @@ export function DiagramComments({
     <aside
       aria-labelledby="diagram-comments-heading"
       onKeyDown={keepDeletionInInspector}
-      className="flex min-h-0 max-h-[26rem] flex-col rounded-panel border border-border-subtle bg-surface-panel p-3 lg:max-h-none lg:flex-1"
+      className="flex min-w-0 flex-col"
     >
       <div className="flex items-center justify-between gap-2">
         <h2
@@ -385,7 +385,7 @@ export function DiagramComments({
           />
         </button>
       </div>
-      <div className="mt-1 min-h-0 flex-1 overflow-y-auto pr-0.5">{body}</div>
+      <div className="mt-1 pr-0.5">{body}</div>
     </aside>
   );
 }

@@ -799,6 +799,174 @@ describe("compareRevisionDocuments", () => {
     expect(edgeRow?.name).toBe("Unlabeled connection");
   });
 
+  it("reports added Client and Load balancer nodes with their real type names", () => {
+    const after = document(
+      [
+        { id: "c", type: "client", position: { x: 0, y: 0 }, label: "" },
+        {
+          id: "lb",
+          type: "load-balancer",
+          position: { x: 1, y: 1 },
+          label: "",
+        },
+        {
+          id: "named",
+          type: "load-balancer",
+          position: { x: 2, y: 2 },
+          label: "Primary balancer",
+        },
+      ],
+      [],
+    );
+    const comparison = compareRevisionDocuments(emptyDocument, after);
+    expect(comparison.added.map((difference) => difference.name)).toEqual([
+      "Unlabeled client",
+      "Unlabeled load balancer",
+      "Primary balancer",
+    ]);
+    expect(
+      comparison.added.every(
+        (difference) => !difference.name.includes("Unknown"),
+      ),
+    ).toBe(true);
+
+    const server = document(
+      [{ id: "n", type: "server", position: { x: 0, y: 0 }, label: "LB" }],
+      [],
+    );
+    const balancer = document(
+      [
+        {
+          id: "n",
+          type: "load-balancer",
+          position: { x: 0, y: 0 },
+          label: "LB",
+        },
+      ],
+      [],
+    );
+    const client = document(
+      [{ id: "n", type: "client", position: { x: 0, y: 0 }, label: "LB" }],
+      [],
+    );
+    expect(
+      compareRevisionDocuments(server, balancer).changed[0]?.fields,
+    ).toEqual([
+      {
+        field: "type",
+        label: "Type",
+        before: "Server",
+        after: "Load balancer",
+      },
+    ]);
+    expect(
+      compareRevisionDocuments(balancer, client).changed[0]?.fields,
+    ).toEqual([
+      {
+        field: "type",
+        label: "Type",
+        before: "Load balancer",
+        after: "Client",
+      },
+    ]);
+  });
+
+  it("reports an added and a changed Component with its real type name", () => {
+    const after = document(
+      [
+        { id: "c", type: "component", position: { x: 0, y: 0 }, label: "" },
+        {
+          id: "named",
+          type: "component",
+          position: { x: 2, y: 2 },
+          label: "Checkout service",
+        },
+      ],
+      [],
+    );
+    const comparison = compareRevisionDocuments(emptyDocument, after);
+    expect(comparison.added.map((difference) => difference.name)).toEqual([
+      "Unlabeled component",
+      "Checkout service",
+    ]);
+    expect(
+      comparison.added.every(
+        (difference) => !difference.name.includes("Unknown"),
+      ),
+    ).toBe(true);
+
+    // A renamed/resized Component is a changed Component, never an Unknown node.
+    const before = document(
+      [
+        {
+          id: "c",
+          type: "component",
+          position: { x: 0, y: 0 },
+          label: "Component",
+          size: { width: 176, height: 72 },
+        },
+      ],
+      [],
+    );
+    const renamed = document(
+      [
+        {
+          id: "c",
+          type: "component",
+          position: { x: 0, y: 0 },
+          label: "Checkout UI",
+          size: { width: 240, height: 96 },
+        },
+      ],
+      [],
+    );
+    const changed = compareRevisionDocuments(before, renamed);
+    expect(changed.changed[0]?.name).toBe("Checkout UI");
+    expect(changed.changed[0]?.fields).toEqual([
+      {
+        field: "label",
+        label: "Label",
+        before: "Component",
+        after: "Checkout UI",
+      },
+      {
+        field: "size",
+        label: "Size",
+        before: "176 × 72",
+        after: "240 × 96",
+      },
+    ]);
+
+    const server = document(
+      [{ id: "n", type: "server", position: { x: 0, y: 0 }, label: "S" }],
+      [],
+    );
+    const component = document(
+      [{ id: "n", type: "component", position: { x: 0, y: 0 }, label: "S" }],
+      [],
+    );
+    expect(
+      compareRevisionDocuments(server, component).changed[0]?.fields,
+    ).toEqual([
+      {
+        field: "type",
+        label: "Type",
+        before: "Server",
+        after: "Component",
+      },
+    ]);
+    expect(
+      compareRevisionDocuments(component, server).changed[0]?.fields,
+    ).toEqual([
+      {
+        field: "type",
+        label: "Type",
+        before: "Component",
+        after: "Server",
+      },
+    ]);
+  });
+
   it("falls back to the raw type value for an unsupported node type", () => {
     // Only reachable through a hand-crafted document; validation rejects it.
     const weird = {

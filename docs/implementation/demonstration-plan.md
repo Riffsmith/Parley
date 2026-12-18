@@ -46,13 +46,13 @@ pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && g
 
 ## 2. Prepare the two samples (existing palette only)
 
-No seeder exists and none is required. Create both diagrams once in the owner profile in a shared workspace, then keep them for rehearsal and the demo. Existing palette buttons: Router, Switch, Firewall, Server, Database, API service, Rectangle, Ellipse, Text. To build a sample: click a palette button to place the node, drag nodes apart, select a node and edit its Label in Properties (press Enter or blur to commit; F2 focuses Properties), drag from a node's connection handle to another node to create a connection, and select a connection to edit its label or press Delete to remove it. The live editor reports Saved only after the server confirms each edit; wait for Saved before saving a revision.
+No seeder exists and none is required. Create both diagrams once in the owner profile in a shared workspace, then keep them for rehearsal and the demo. Existing palette buttons: Router, Switch, Firewall, Client, Load balancer, Server, Database, API service, Rectangle, Ellipse, Text, and Component (under the collapsed UML group). To build a sample: click a palette button to place the node, drag nodes apart, select a node and edit its Label in Properties (press Enter or blur to commit; F2 focuses Properties), drag from a node's connection handle to another node to create a connection, and select a connection to edit its label or press Delete to remove it. The live editor reports Saved only after the server confirms each edit; wait for Saved before saving a revision.
 
 ### Sample 1 — Checkout Timeout Review (network troubleshooting)
 
 1. Create a diagram named `Checkout Timeout Review`.
 2. Place three **Server** nodes and arrange them left to right, with the load balancer on the left and the two checkout instances stacked on the right:
-   - `Load balancer` — type `Server` (default label renamed)
+   - `Load balancer` — type `Load balancer` where that stencil is available; an existing fixture using `Server` with its label renamed to `Load balancer` stays valid and does not need editing
    - `Old checkout` — type `Server`
    - `Healthy checkout` — type `Server`
 3. Connect `Load balancer` → `Old checkout` (one connection; left unlabeled for clarity). Leave `Healthy checkout` unconnected. Wait for Saved.
@@ -63,7 +63,7 @@ No seeder exists and none is required. Create both diagrams once in the owner pr
 
 1. Create a diagram named `How Parley works`.
 2. Place four nodes left to right:
-   - `Browser / user profiles` — type `Rectangle`
+   - `Browser / user profiles` — type `Client` where that stencil is available (an existing fixture using `Rectangle` with this label stays valid and does not need editing)
    - `React + React Flow editor` — type `Rectangle`
    - `Fastify API` — type `API service`
    - `PostgreSQL` — type `Database`
@@ -73,6 +73,20 @@ No seeder exists and none is required. Create both diagrams once in the owner pr
    - `Fastify API` → `PostgreSQL` — label `SQL`
 4. Below the row (not connected), place one **Text** node: `Presence is temporary. Graph changes and review records persist.`
 5. Wait for Saved, zoom to fit if needed, and confirm all labels are readable at demo size. This is an informal overview with existing shapes, not a formal C4 diagram.
+
+### Sample 3 — Checkout components (UML visual notation only)
+
+1. Create a diagram named `Checkout components`.
+2. Open the collapsed **UML** palette group and place two **Component** nodes, then place one **Database** from Services & data:
+   - `Checkout UI` — type `Component`, renamed in Properties
+   - `Checkout service` — type `Component`, renamed in Properties
+   - `PostgreSQL` — type `Database`
+3. Connect them in order with existing connections and label them:
+   - `Checkout UI` → `Checkout service` — label `HTTPS`
+   - `Checkout service` → `PostgreSQL` — label `SQL`
+4. Wait for Saved and confirm both nodes keep the Component badge after renaming.
+
+This sample demonstrates visual notation only. The Component stencil is a persisted visual identity, not a UML model: the labeled connections are ordinary diagram edges, and the `HTTPS` and `SQL` labels carry no enforced interface, dependency or any other UML semantic relationship. Nothing validates or interprets the notation.
 
 ## 3. Spoken demo (short)
 

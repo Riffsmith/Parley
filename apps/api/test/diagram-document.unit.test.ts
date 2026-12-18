@@ -769,6 +769,193 @@ describe("custom node color validation", () => {
   });
 });
 
+describe("Client and Load balancer node identities", () => {
+  test("accepts both identities in full saves, node creation and label patches", () => {
+    const document = validDocument();
+    document.nodes = [
+      {
+        id: "n-client",
+        type: "client",
+        position: { x: 0, y: 0 },
+        label: "Client",
+        size: { width: 200, height: 80 },
+      },
+      {
+        id: "n-lb",
+        type: "load-balancer",
+        position: { x: 220, y: 0 },
+        label: "Load balancer",
+        colorToken: "#12A4D9",
+      },
+      {
+        id: "n-server",
+        type: "server",
+        position: { x: 440, y: 0 },
+        label: "Old checkout",
+      },
+    ];
+    document.edges = [
+      { id: "e-client-lb", source: "n-client", target: "n-lb" },
+      { id: "e-lb-server", source: "n-lb", target: "n-server" },
+    ];
+    const saved = validateSaveDiagramInput(bodyWith(document));
+    expect(saved).toEqual({ ok: true, value: document });
+
+    for (const node of document.nodes.slice(0, 2)) {
+      expect(
+        parseDiagramOperation({
+          opId: "create-new-type",
+          kind: "node.create",
+          payload: { node },
+        }),
+      ).toEqual({
+        opId: "create-new-type",
+        kind: "node.create",
+        payload: { node },
+      });
+    }
+    expect(
+      parseDiagramOperation({
+        opId: "rename-client",
+        kind: "node.patch",
+        payload: { id: "n-client", changes: { label: "Returning buyer" } },
+      }),
+    ).toEqual({
+      opId: "rename-client",
+      kind: "node.patch",
+      payload: { id: "n-client", changes: { label: "Returning buyer" } },
+    });
+  });
+
+  test("keeps unknown, wrong-case and type-changing identities rejected", () => {
+    const base = validDocument().nodes[0]!;
+    for (const type of [
+      "Client",
+      "Load balancer",
+      "loadbalancer",
+      "load_balancer",
+      "client-node",
+      "uml-component",
+    ]) {
+      expectFieldUnder(
+        "document.nodes[0].type",
+        bodyWith({
+          ...validDocument(),
+          nodes: [{ ...base, type }],
+          edges: [],
+        }),
+      );
+      expect(() =>
+        parseDiagramOperation({
+          opId: "bad-create",
+          kind: "node.create",
+          payload: {
+            node: { id: "n-x", type, position: { x: 0, y: 0 }, label: "X" },
+          },
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      parseDiagramOperation({
+        opId: "change-type",
+        kind: "node.patch",
+        payload: { id: "n-client", changes: { type: "server" } },
+      }),
+    ).toThrow();
+  });
+});
+
+describe("UML Component node identity", () => {
+  test("accepts a Component in full saves, node creation and label patches", () => {
+    const document = validDocument();
+    document.nodes = [
+      {
+        id: "n-component",
+        type: "component",
+        position: { x: 0, y: 0 },
+        label: "Component",
+        size: { width: 200, height: 80 },
+      },
+      {
+        id: "n-database",
+        type: "database",
+        position: { x: 220, y: 0 },
+        label: "PostgreSQL",
+        colorToken: "#12A4D9",
+      },
+    ];
+    document.edges = [
+      {
+        id: "e-component-db",
+        source: "n-component",
+        target: "n-database",
+        label: "SQL",
+      },
+    ];
+    const saved = validateSaveDiagramInput(bodyWith(document));
+    expect(saved).toEqual({ ok: true, value: document });
+
+    expect(
+      parseDiagramOperation({
+        opId: "create-component",
+        kind: "node.create",
+        payload: { node: document.nodes[0] },
+      }),
+    ).toEqual({
+      opId: "create-component",
+      kind: "node.create",
+      payload: { node: document.nodes[0] },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "rename-component",
+        kind: "node.patch",
+        payload: { id: "n-component", changes: { label: "Checkout service" } },
+      }),
+    ).toEqual({
+      opId: "rename-component",
+      kind: "node.patch",
+      payload: { id: "n-component", changes: { label: "Checkout service" } },
+    });
+  });
+
+  test("keeps unknown, wrong-case and near-match Component variants rejected", () => {
+    const base = validDocument().nodes[0]!;
+    for (const type of [
+      "Component",
+      "uml-component",
+      "components",
+      "component-diagram",
+      "uml",
+    ]) {
+      expectFieldUnder(
+        "document.nodes[0].type",
+        bodyWith({
+          ...validDocument(),
+          nodes: [{ ...base, type }],
+          edges: [],
+        }),
+      );
+      expect(() =>
+        parseDiagramOperation({
+          opId: "bad-create",
+          kind: "node.create",
+          payload: {
+            node: { id: "n-x", type, position: { x: 0, y: 0 }, label: "X" },
+          },
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      parseDiagramOperation({
+        opId: "change-type",
+        kind: "node.patch",
+        payload: { id: "n-component", changes: { type: "server" } },
+      }),
+    ).toThrow();
+  });
+});
+
 describe("mirrored diagram save limits", () => {
   test("API validation constants match the shared diagramLimits contract", () => {
     // The API keeps local copies of the save-document bounds because Node runs

@@ -129,7 +129,10 @@ export type DiagramNodeType =
   | "firewall"
   | "server"
   | "database"
-  | "api-service";
+  | "api-service"
+  | "client"
+  | "load-balancer"
+  | "component";
 
 export type DiagramShapeVariant = "rectangle" | "ellipse";
 

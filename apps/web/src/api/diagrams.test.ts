@@ -300,6 +300,107 @@ describe("diagram nested retrieval API", () => {
     }
   });
 
+  test("accepts Client and Load balancer nodes from a saved diagram", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: {
+              ...DOCUMENT_WITH_ELEMENTS,
+              nodes: [
+                {
+                  id: "node-client",
+                  type: "client",
+                  position: { x: 0, y: 0 },
+                  label: "Client",
+                },
+                {
+                  id: "node-lb",
+                  type: "load-balancer",
+                  position: { x: 180, y: 0 },
+                  label: "Load balancer",
+                },
+                {
+                  id: "node-server",
+                  type: "server",
+                  position: { x: 360, y: 0 },
+                  label: "Old checkout",
+                },
+              ],
+              edges: [
+                { id: "edge-1", source: "node-client", target: "node-lb" },
+                { id: "edge-2", source: "node-lb", target: "node-server" },
+              ],
+            },
+          },
+        }),
+      ),
+    );
+
+    const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(
+        result.data.diagram.document.nodes.map((node) => node.type),
+      ).toEqual(["client", "load-balancer", "server"]);
+      expect(result.data.diagram.document.nodes[0]?.shape).toBeUndefined();
+    }
+  });
+
+  test("accepts a Component node from a saved diagram", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          diagram: {
+            ...DIAGRAM_SUMMARY,
+            version: 3,
+            document: {
+              ...DOCUMENT_WITH_ELEMENTS,
+              nodes: [
+                {
+                  id: "node-component",
+                  type: "component",
+                  position: { x: 0, y: 0 },
+                  label: "Component",
+                },
+                {
+                  id: "node-database",
+                  type: "database",
+                  position: { x: 180, y: 0 },
+                  label: "PostgreSQL",
+                },
+              ],
+              edges: [
+                {
+                  id: "edge-1",
+                  source: "node-component",
+                  target: "node-database",
+                  label: "SQL",
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    );
+
+    const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(
+        result.data.diagram.document.nodes.map((node) => node.type),
+      ).toEqual(["component", "database"]);
+      expect(result.data.diagram.document.nodes[0]?.shape).toBeUndefined();
+      expect(result.data.diagram.document.nodes[0]?.label).toBe("Component");
+    }
+  });
+
   test("maps outsider and mismatched-pair 404s identically", async () => {
     vi.stubGlobal(
       "fetch",
@@ -384,8 +485,18 @@ describe("diagram nested retrieval API", () => {
           },
         },
       },
-      // a node with an unknown type
-      {
+      // a node with an unknown type, including near-matches of the new types
+      ...[
+        "mystery",
+        "Client",
+        "Load balancer",
+        "loadbalancer",
+        "uml-component",
+        "Component",
+        "components",
+        "component-diagram",
+        "uml",
+      ].map((type) => ({
         diagram: {
           ...DIAGRAM_DETAIL,
           version: 2,
@@ -395,14 +506,14 @@ describe("diagram nested retrieval API", () => {
             nodes: [
               {
                 id: "node-1",
-                type: "mystery",
+                type,
                 position: { x: 0, y: 0 },
                 label: "x",
               },
             ],
           },
         },
-      },
+      })),
       // a document is missing entirely
       { diagram: { ...DIAGRAM_SUMMARY } },
     ];

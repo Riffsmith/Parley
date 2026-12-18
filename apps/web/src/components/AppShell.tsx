@@ -5,14 +5,15 @@ import type { AuthActionResult } from "../auth/AuthContext.tsx";
 import { FormAlert } from "./FormAlert.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { CreateWorkspaceDialog } from "./CreateWorkspaceDialog.tsx";
+import { WorkspaceNavigationList } from "./WorkspaceNavigationList.tsx";
 import { Link, useRouter } from "../router.tsx";
-import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 
 export function AppShell({
   user,
   onLogout,
   children,
   wide = false,
+  showWorkspaceRail = true,
 }: {
   user: AuthUser;
   onLogout: () => Promise<AuthActionResult>;
@@ -20,9 +21,11 @@ export function AppShell({
   /** The diagram editor uses the full content column; other pages keep the
    * dashboard reading width. */
   wide?: boolean;
+  /** Diagram routes own an on-demand navigation surface, so the persistent
+   * dashboard rail is not rendered there. */
+  showWorkspaceRail?: boolean;
 }) {
-  const { route, navigate } = useRouter();
-  const { workspaces, status } = useWorkspaces();
+  const { navigate } = useRouter();
   const pendingRef = useRef(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -98,82 +101,43 @@ export function AppShell({
       ) : null}
 
       <div
-        className={`flex flex-col lg:grid lg:grid-cols-[224px_minmax(0,1fr)] ${
-          wide ? "lg:h-[calc(100vh-56px)]" : "lg:min-h-[calc(100vh-56px)]"
-        }`}
+        className={`flex flex-col ${
+          showWorkspaceRail
+            ? "lg:grid lg:grid-cols-[224px_minmax(0,1fr)]"
+            : "lg:grid lg:grid-cols-[minmax(0,1fr)]"
+        } ${wide ? "lg:h-[calc(100vh-56px)]" : "lg:min-h-[calc(100vh-56px)]"}`}
       >
-        <aside
-          className={`border-b border-border-subtle bg-surface-panel lg:w-56 lg:border-b-0 lg:border-r ${
-            wide ? "lg:min-h-0 lg:overflow-y-auto" : ""
-          }`}
-        >
-          <div className="p-4 lg:px-3 lg:py-5">
-            <div className="flex items-center justify-between gap-3 px-1 lg:block">
-              <div>
-                <p className="text-body font-semibold text-text-primary">
-                  Workspaces
-                </p>
-                <p className="mt-0.5 text-helper text-text-secondary">
-                  Technical review spaces
-                </p>
+        {showWorkspaceRail ? (
+          <aside
+            className={`border-b border-border-subtle bg-surface-panel lg:w-56 lg:border-b-0 lg:border-r ${
+              wide ? "lg:min-h-0 lg:overflow-y-auto" : ""
+            }`}
+          >
+            <div className="p-4 lg:px-3 lg:py-5">
+              <div className="flex items-center justify-between gap-3 px-1 lg:block">
+                <div>
+                  <p className="text-body font-semibold text-text-primary">
+                    Workspaces
+                  </p>
+                  <p className="mt-0.5 text-helper text-text-secondary">
+                    Technical review spaces
+                  </p>
+                </div>
+              </div>
+
+              <WorkspaceNavigationList />
+
+              <div className="mt-4 px-1">
+                <CreateWorkspaceDialog
+                  variant="secondary"
+                  onCreated={(workspace) =>
+                    navigate(`/workspaces/${workspace.id}`)
+                  }
+                />
               </div>
             </div>
-
-            <nav className="mt-4" aria-label="Workspace shortcuts">
-              <Link
-                to="/workspaces"
-                aria-current={route.kind === "workspaces" ? "page" : undefined}
-                className={`block rounded-control px-3 py-2 text-body ${
-                  route.kind === "workspaces"
-                    ? "bg-accent-soft font-medium text-accent"
-                    : "text-text-secondary hover:bg-surface-muted hover:text-text-primary"
-                }`}
-              >
-                All workspaces
-              </Link>
-
-              {status === "loading" ? (
-                <p className="px-3 py-2 text-helper text-text-secondary">
-                  Loading shortcuts…
-                </p>
-              ) : null}
-
-              <ul className="mt-1 space-y-0.5">
-                {workspaces.map((workspace) => {
-                  // Highlight the workspace on its detail and diagram routes.
-                  const isCurrent =
-                    route.kind === "workspace" || route.kind === "diagram"
-                      ? route.workspaceId === workspace.id
-                      : false;
-                  return (
-                    <li key={workspace.id}>
-                      <Link
-                        to={`/workspaces/${workspace.id}`}
-                        aria-current={isCurrent ? "page" : undefined}
-                        className={`block truncate rounded-control px-3 py-2 text-body ${
-                          isCurrent
-                            ? "bg-accent-soft font-medium text-accent"
-                            : "text-text-secondary hover:bg-surface-muted hover:text-text-primary"
-                        }`}
-                      >
-                        {workspace.name}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </nav>
-
-            <div className="mt-4 px-1">
-              <CreateWorkspaceDialog
-                variant="secondary"
-                onCreated={(workspace) =>
-                  navigate(`/workspaces/${workspace.id}`)
-                }
-              />
-            </div>
-          </div>
-        </aside>
+          </aside>
+        ) : null}
 
         <main
           className={

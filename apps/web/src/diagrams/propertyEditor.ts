@@ -61,3 +61,18 @@ export function propertyLabelKey(
 ): "commit" | "newline" {
   return key === "Enter" && !shiftKey ? "commit" : "newline";
 }
+
+/**
+ * Blur normally commits a deliberate label change. During an inspector
+ * collapse or breakpoint transition, blur must leave the draft untouched so
+ * hiding neither submits nor discards it. Enter commits separately.
+ */
+export function commitPropertyTextOnBlur(
+  state: PropertyTextState,
+  suspended: boolean,
+): { state: PropertyTextState; commit: string | null } {
+  if (suspended) {
+    return { state, commit: null };
+  }
+  return commitPropertyText(state);
+}

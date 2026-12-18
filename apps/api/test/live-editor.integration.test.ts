@@ -26,10 +26,16 @@ import {
 } from "../../web/src/diagrams/liveEditor.ts";
 import {
   deletionIntents,
+  edgeCreateIntent,
   moveIntents,
+  nodeCreateIntent,
   nodePropertyIntent,
 } from "../../web/src/diagrams/intents.ts";
 import { nodeResizeIntent } from "../../web/src/diagrams/nodeResize.ts";
+import {
+  createStencilNode,
+  stencils,
+} from "../../web/src/diagrams/stencils.ts";
 import type { RealtimeTransportFactory } from "../../web/src/realtime/index.ts";
 import {
   TEST_ORIGIN,
@@ -737,5 +743,313 @@ describe("live editor controller against the real S5B server", () => {
     const freshPreset = await readDiagram(owner.cookie, workspace.id, start.id);
     expect(freshPreset.version).toBe(5);
     expect(freshPreset.document).toEqual(preset.confirmed?.document);
+  });
+
+  test("two signed-in editors create and sync Client and Load balancer nodes with mixed legacy connections", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const waitSaved = (editor: LiveDiagramEditor, version: number) =>
+      waitFor(() => {
+        const snapshot = editor.getSnapshot();
+        return snapshot.saved && snapshot.confirmedVersion === version
+          ? snapshot
+          : null;
+      });
+
+    const clientNode = createStencilNode(
+      stencils.client,
+      { x: 40, y: 40 },
+      "node-client",
+    );
+    const balancerNode = createStencilNode(
+      stencils["load-balancer"],
+      { x: 240, y: 40 },
+      "node-load-balancer",
+    );
+    expect(ownerEditor.enqueue(nodeCreateIntent(clientNode))).toBe(true);
+    const ownerCreatedClient = await waitSaved(ownerEditor, 3);
+    expect(
+      ownerCreatedClient.confirmed?.document.nodes.find(
+        (node) => node.id === "node-client",
+      ),
+    ).toEqual(clientNode);
+    await waitForReady(memberEditor, 3);
+
+    expect(memberEditor.enqueue(nodeCreateIntent(balancerNode))).toBe(true);
+    const memberCreatedBalancer = await waitSaved(memberEditor, 4);
+    expect(
+      memberCreatedBalancer.confirmed?.document.nodes.find(
+        (node) => node.id === "node-load-balancer",
+      ),
+    ).toEqual(balancerNode);
+    await waitForReady(ownerEditor, 4);
+
+    expect(
+      ownerEditor.enqueue(
+        edgeCreateIntent({
+          id: "edge-client-lb",
+          source: "node-client",
+          target: "node-load-balancer",
+        }),
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 5);
+    await waitForReady(memberEditor, 5);
+    expect(
+      ownerEditor.enqueue(
+        edgeCreateIntent({
+          id: "edge-lb-router",
+          source: "node-load-balancer",
+          target: "node-edge",
+        }),
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 6);
+    await waitForReady(memberEditor, 6);
+
+    const balancerBeforeEdit = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find(
+        (node) => node.id === "node-load-balancer",
+      )!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(balancerBeforeEdit, {
+          field: "label",
+          value: "Primary balancer",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 7);
+    await waitForReady(ownerEditor, 7);
+
+    const balancerRenamed = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find(
+        (node) => node.id === "node-load-balancer",
+      )!;
+    expect(
+      memberEditor.enqueue(
+        nodeResizeIntent(balancerRenamed, {
+          position: { x: 240, y: 40 },
+          size: { width: 240, height: 96 },
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 8);
+    await waitForReady(ownerEditor, 8);
+
+    const balancerResized = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find(
+        (node) => node.id === "node-load-balancer",
+      )!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(balancerResized, {
+          field: "color",
+          value: "#12A4D9",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 9);
+    const ownerFinal = await waitForReady(ownerEditor, 9);
+    const memberFinal = await waitForReady(memberEditor, 9);
+    expect(ownerFinal.confirmed?.document).toEqual(
+      memberFinal.confirmed?.document,
+    );
+
+    const finalDocument = ownerFinal.confirmed!.document;
+    expect(finalDocument.nodes.map((node) => node.type)).toEqual([
+      "shape",
+      "router",
+      "client",
+      "load-balancer",
+    ]);
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-client"),
+    ).toEqual(clientNode);
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-load-balancer"),
+    ).toMatchObject({
+      id: "node-load-balancer",
+      type: "load-balancer",
+      label: "Primary balancer",
+      position: { x: 240, y: 40 },
+      size: { width: 240, height: 96 },
+      colorToken: "#12A4D9",
+    });
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-edge")?.type,
+    ).toBe("router");
+    expect(finalDocument.edges).toEqual(
+      expect.arrayContaining([
+        {
+          id: "edge-client-lb",
+          source: "node-client",
+          target: "node-load-balancer",
+        },
+        {
+          id: "edge-lb-router",
+          source: "node-load-balancer",
+          target: "node-edge",
+        },
+        {
+          id: "link-1",
+          source: "node-core",
+          target: "node-edge",
+          label: "peer",
+        },
+      ]),
+    );
+    expect(finalDocument.edges).toHaveLength(3);
+
+    const fresh = await readDiagram(member.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(9);
+    expect(fresh.document).toEqual(finalDocument);
+  });
+
+  test("two signed-in editors create and sync a UML Component with a labeled connection", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const ownerEditor = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const memberEditor = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(ownerEditor, memberEditor);
+    ownerEditor.start();
+    memberEditor.start();
+    await waitForReady(ownerEditor, 2);
+    await waitForReady(memberEditor, 2);
+
+    const waitSaved = (editor: LiveDiagramEditor, version: number) =>
+      waitFor(() => {
+        const snapshot = editor.getSnapshot();
+        return snapshot.saved && snapshot.confirmedVersion === version
+          ? snapshot
+          : null;
+      });
+
+    // The palette's UML Component stencil creates an ordinary persisted node.
+    const componentNode = createStencilNode(
+      stencils.component,
+      { x: 40, y: 40 },
+      "node-component",
+    );
+    expect(componentNode.type).toBe("component");
+    expect(componentNode.label).toBe("Component");
+    expect(ownerEditor.enqueue(nodeCreateIntent(componentNode))).toBe(true);
+    const ownerCreatedComponent = await waitSaved(ownerEditor, 3);
+    expect(
+      ownerCreatedComponent.confirmed?.document.nodes.find(
+        (node) => node.id === "node-component",
+      ),
+    ).toEqual(componentNode);
+    await waitForReady(memberEditor, 3);
+
+    const databaseNode = createStencilNode(
+      stencils.database,
+      { x: 240, y: 40 },
+      "node-database",
+    );
+    expect(memberEditor.enqueue(nodeCreateIntent(databaseNode))).toBe(true);
+    await waitSaved(memberEditor, 4);
+    await waitForReady(ownerEditor, 4);
+
+    // The labeled HTTPS connection is an existing diagram edge, not a UML
+    // dependency with its own semantics.
+    expect(
+      ownerEditor.enqueue(
+        edgeCreateIntent({
+          id: "edge-component-db",
+          source: "node-component",
+          target: "node-database",
+          label: "HTTPS",
+        }),
+      ),
+    ).toBe(true);
+    await waitSaved(ownerEditor, 5);
+    const memberAfterEdge = await waitForReady(memberEditor, 5);
+    expect(memberAfterEdge.confirmed?.document.edges).toEqual(
+      expect.arrayContaining([
+        {
+          id: "edge-component-db",
+          source: "node-component",
+          target: "node-database",
+          label: "HTTPS",
+        },
+      ]),
+    );
+
+    // Renaming the Component in the other profile keeps its canonical identity.
+    const componentBeforeEdit = memberEditor
+      .getSnapshot()
+      .confirmed!.document.nodes.find((node) => node.id === "node-component")!;
+    expect(
+      memberEditor.enqueue(
+        nodePropertyIntent(componentBeforeEdit, {
+          field: "label",
+          value: "Checkout UI",
+        })!,
+      ),
+    ).toBe(true);
+    await waitSaved(memberEditor, 6);
+    const ownerFinal = await waitForReady(ownerEditor, 6);
+    const memberFinal = await waitForReady(memberEditor, 6);
+    expect(ownerFinal.confirmed?.document).toEqual(
+      memberFinal.confirmed?.document,
+    );
+
+    const finalDocument = ownerFinal.confirmed!.document;
+    expect(finalDocument.nodes.map((node) => node.type)).toEqual([
+      "shape",
+      "router",
+      "component",
+      "database",
+    ]);
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-component"),
+    ).toEqual({ ...componentNode, label: "Checkout UI" });
+    expect(
+      finalDocument.nodes.find((node) => node.id === "node-database"),
+    ).toEqual(databaseNode);
+    expect(finalDocument.edges).toEqual(
+      expect.arrayContaining([
+        {
+          id: "edge-component-db",
+          source: "node-component",
+          target: "node-database",
+          label: "HTTPS",
+        },
+      ]),
+    );
+
+    const fresh = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(fresh.version).toBe(6);
+    expect(fresh.document).toEqual(finalDocument);
   });
 });

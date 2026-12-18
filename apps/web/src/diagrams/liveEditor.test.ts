@@ -25,6 +25,7 @@ import { describeLiveStatus } from "./livePresentation.ts";
 import {
   changePropertyText,
   commitPropertyText,
+  commitPropertyTextOnBlur,
   createPropertyTextState,
   propertyLabelKey,
   syncPropertyText,
@@ -411,6 +412,21 @@ describe("property commit timing", () => {
 
     // A remote change to the same element also leaves unsent local text alone.
     expect(syncPropertyText(afterFailure, "Remote").value).toBe("Mine");
+  });
+
+  test("suppresses a hide-time blur without discarding or committing the draft", () => {
+    let state = createPropertyTextState("Router");
+    state = changePropertyText(state, "Unsent rename");
+    const hidden = commitPropertyTextOnBlur(state, true);
+    expect(hidden.commit).toBeNull();
+    expect(hidden.state).toBe(state);
+    expect(hidden.state.value).toBe("Unsent rename");
+    expect(hidden.state.base).toBe("Router");
+
+    // An ordinary blur after reopening still commits the preserved draft once.
+    const normal = commitPropertyTextOnBlur(hidden.state, false);
+    expect(normal.commit).toBe("Unsent rename");
+    expect(commitPropertyTextOnBlur(normal.state, false).commit).toBeNull();
   });
 });
 

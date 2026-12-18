@@ -42,6 +42,9 @@ const NODE_TYPES: readonly string[] = [
   "server",
   "database",
   "api-service",
+  "client",
+  "load-balancer",
+  "component",
 ];
 const SHAPE_VARIANTS: readonly string[] = ["rectangle", "ellipse"];
 // Bounded presentation token: lowercase word with optional dashes.

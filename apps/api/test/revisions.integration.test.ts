@@ -1139,4 +1139,282 @@ describe("named diagram revisions (S9A)", () => {
       (detail.json() as { revision: DiagramRevisionDetail }).revision,
     ).toEqual(revision);
   });
+
+  test("saved revision snapshots keep Client and Load balancer identities across later edits", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const documentWithNewTypes: DiagramDocument = {
+      schemaVersion: 1,
+      version: 2,
+      nodes: [
+        {
+          id: "node-client",
+          type: "client",
+          position: { x: 0, y: 0 },
+          label: "Client",
+        },
+        {
+          id: "node-balancer",
+          type: "load-balancer",
+          position: { x: 200, y: 0 },
+          label: "Load balancer",
+        },
+        {
+          id: "node-old",
+          type: "server",
+          position: { x: 400, y: 0 },
+          label: "Old checkout",
+        },
+      ],
+      edges: [
+        {
+          id: "edge-client-balancer",
+          source: "node-client",
+          target: "node-balancer",
+        },
+        {
+          id: "edge-balancer-old",
+          source: "node-balancer",
+          target: "node-old",
+        },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      documentWithNewTypes,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = (savedResponse.json() as { diagram: DiagramDetail }).diagram;
+    expect(saved.version).toBe(3);
+    expect(saved.document.nodes.map((node) => node.type)).toEqual([
+      "client",
+      "load-balancer",
+      "server",
+    ]);
+
+    const beforeResponse = await captureRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "Before" },
+    );
+    expect(beforeResponse.statusCode).toBe(201);
+    const before = (
+      beforeResponse.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(before.sourceVersion).toBe(3);
+    expect(before.document).toEqual(saved.document);
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "rename-client",
+      kind: "node.patch",
+      payload: { id: "node-client", changes: { label: "Returning buyer" } },
+    });
+    await apply({
+      opId: "rename-balancer",
+      kind: "node.patch",
+      payload: {
+        id: "node-balancer",
+        changes: { label: "Primary balancer" },
+      },
+    });
+
+    const afterResponse = await captureRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "After" },
+    );
+    expect(afterResponse.statusCode).toBe(201);
+    const after = (afterResponse.json() as { revision: DiagramRevisionDetail })
+      .revision;
+    expect(after.sourceVersion).toBe(5);
+    expect(after.document.nodes.map((node) => node.type)).toEqual([
+      "client",
+      "load-balancer",
+      "server",
+    ]);
+    expect(after.document.nodes[0]).toMatchObject({
+      id: "node-client",
+      type: "client",
+      label: "Returning buyer",
+    });
+    expect(after.document.nodes[1]).toMatchObject({
+      id: "node-balancer",
+      type: "load-balancer",
+      label: "Primary balancer",
+    });
+    expect(after.document.edges).toEqual(documentWithNewTypes.edges);
+
+    // A later edit moves the live diagram on; both snapshots stay unchanged.
+    await apply({
+      opId: "move-client",
+      kind: "node.move",
+      payload: { id: "node-client", position: { x: 20, y: 60 } },
+    });
+    const beforeDetail = await getRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      before.id,
+    );
+    expect(beforeDetail.statusCode).toBe(200);
+    expect(
+      (beforeDetail.json() as { revision: DiagramRevisionDetail }).revision,
+    ).toEqual(before);
+    expect(
+      (beforeDetail.json() as { revision: DiagramRevisionDetail }).revision
+        .document.nodes[0],
+    ).toMatchObject({ id: "node-client", type: "client", label: "Client" });
+    const afterDetail = await getRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      after.id,
+    );
+    expect(
+      (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
+    ).toEqual(after);
+  });
+
+  test("saved revision snapshots keep a Component identity, label and size across later edits", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const documentWithComponent: DiagramDocument = {
+      schemaVersion: 1,
+      version: 2,
+      nodes: [
+        {
+          id: "node-component",
+          type: "component",
+          position: { x: 0, y: 0 },
+          label: "Component",
+          size: { width: 176, height: 72 },
+        },
+        {
+          id: "node-database",
+          type: "database",
+          position: { x: 200, y: 0 },
+          label: "PostgreSQL",
+        },
+      ],
+      edges: [
+        {
+          id: "edge-component-db",
+          source: "node-component",
+          target: "node-database",
+          label: "SQL",
+        },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      documentWithComponent,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = (savedResponse.json() as { diagram: DiagramDetail }).diagram;
+    expect(saved.document.nodes.map((node) => node.type)).toEqual([
+      "component",
+      "database",
+    ]);
+
+    const beforeResponse = await captureRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "Before" },
+    );
+    expect(beforeResponse.statusCode).toBe(201);
+    const before = (
+      beforeResponse.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(before.document).toEqual(saved.document);
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "rename-component",
+      kind: "node.patch",
+      payload: { id: "node-component", changes: { label: "Checkout service" } },
+    });
+    await apply({
+      opId: "resize-component",
+      kind: "node.patch",
+      payload: {
+        id: "node-component",
+        changes: { size: { width: 240, height: 96 } },
+      },
+    });
+
+    const afterResponse = await captureRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      { name: "After" },
+    );
+    expect(afterResponse.statusCode).toBe(201);
+    const after = (afterResponse.json() as { revision: DiagramRevisionDetail })
+      .revision;
+    expect(after.sourceVersion).toBe(5);
+    expect(after.document.nodes[0]).toMatchObject({
+      id: "node-component",
+      type: "component",
+      label: "Checkout service",
+      size: { width: 240, height: 96 },
+    });
+    expect(after.document.edges).toEqual(documentWithComponent.edges);
+
+    // A later edit moves the live diagram on; both snapshots stay unchanged.
+    await apply({
+      opId: "move-component",
+      kind: "node.move",
+      payload: { id: "node-component", position: { x: 20, y: 60 } },
+    });
+    const beforeDetail = await getRevision(
+      member.cookie,
+      workspace.id,
+      diagram.id,
+      before.id,
+    );
+    expect(beforeDetail.statusCode).toBe(200);
+    const beforeAfterwards = (
+      beforeDetail.json() as { revision: DiagramRevisionDetail }
+    ).revision;
+    expect(beforeAfterwards).toEqual(before);
+    expect(beforeAfterwards.document.nodes[0]).toMatchObject({
+      id: "node-component",
+      type: "component",
+      label: "Component",
+      size: { width: 176, height: 72 },
+    });
+    const afterDetail = await getRevision(
+      owner.cookie,
+      workspace.id,
+      diagram.id,
+      after.id,
+    );
+    expect(
+      (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
+    ).toEqual(after);
+  });
 });

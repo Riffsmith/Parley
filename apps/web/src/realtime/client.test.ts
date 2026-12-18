@@ -963,6 +963,191 @@ describe("protocol boundary and reducer helpers", () => {
     }
   });
 
+  test("accepts Client and Load balancer frames and rejects unknown node types", () => {
+    const document: DiagramDocument = {
+      schemaVersion: 1,
+      version: 3,
+      nodes: [
+        {
+          id: "n-client",
+          type: "client",
+          position: { x: 0, y: 0 },
+          label: "Client",
+        },
+        {
+          id: "n-lb",
+          type: "load-balancer",
+          position: { x: 160, y: 0 },
+          label: "Load balancer",
+        },
+      ],
+      edges: [{ id: "e-1", source: "n-client", target: "n-lb" }],
+    };
+    const snapshot = parseServerFrame(
+      JSON.stringify({
+        type: "snapshot",
+        workspaceId: WORKSPACE_ID,
+        diagramId: DIAGRAM_ID,
+        version: 3,
+        document,
+      }),
+    );
+    expect(snapshot.ok).toBe(true);
+    if (snapshot.ok && snapshot.message.type === "snapshot") {
+      expect(snapshot.message.document.nodes.map((node) => node.type)).toEqual([
+        "client",
+        "load-balancer",
+      ]);
+    }
+    const broadcast = parseServerFrame(
+      JSON.stringify({
+        type: "broadcast",
+        opId: "op-create-lb",
+        version: 4,
+        operation: {
+          opId: "op-create-lb",
+          kind: "node.create",
+          payload: {
+            node: {
+              id: "n-lb-2",
+              type: "load-balancer",
+              position: { x: 320, y: 0 },
+              label: "Edge balancer",
+            },
+          },
+        },
+      }),
+    );
+    expect(broadcast.ok).toBe(true);
+
+    for (const type of [
+      "uml-component",
+      "Client",
+      "Load balancer",
+      "loadbalancer",
+      "Component",
+      "components",
+    ]) {
+      const unknown = parseServerFrame(
+        JSON.stringify({
+          type: "snapshot",
+          workspaceId: WORKSPACE_ID,
+          diagramId: DIAGRAM_ID,
+          version: 3,
+          document: {
+            ...document,
+            nodes: [
+              {
+                id: "n-unknown",
+                type,
+                position: { x: 0, y: 0 },
+                label: "Unknown",
+              },
+            ],
+            edges: [],
+          },
+        }),
+      );
+      expect(unknown.ok).toBe(false);
+    }
+  });
+
+  test("accepts Component snapshot and node.create frames and rejects Component near-matches", () => {
+    const document: DiagramDocument = {
+      schemaVersion: 1,
+      version: 3,
+      nodes: [
+        {
+          id: "n-component",
+          type: "component",
+          position: { x: 0, y: 0 },
+          label: "Component",
+        },
+        {
+          id: "n-db",
+          type: "database",
+          position: { x: 160, y: 0 },
+          label: "PostgreSQL",
+        },
+      ],
+      edges: [
+        {
+          id: "e-1",
+          source: "n-component",
+          target: "n-db",
+          label: "SQL",
+        },
+      ],
+    };
+    const snapshot = parseServerFrame(
+      JSON.stringify({
+        type: "snapshot",
+        workspaceId: WORKSPACE_ID,
+        diagramId: DIAGRAM_ID,
+        version: 3,
+        document,
+      }),
+    );
+    expect(snapshot.ok).toBe(true);
+    if (snapshot.ok && snapshot.message.type === "snapshot") {
+      expect(snapshot.message.document.nodes.map((node) => node.type)).toEqual([
+        "component",
+        "database",
+      ]);
+      expect(snapshot.message.document.edges[0]?.label).toBe("SQL");
+    }
+    const broadcast = parseServerFrame(
+      JSON.stringify({
+        type: "broadcast",
+        opId: "op-create-component",
+        version: 4,
+        operation: {
+          opId: "op-create-component",
+          kind: "node.create",
+          payload: {
+            node: {
+              id: "n-component-2",
+              type: "component",
+              position: { x: 320, y: 0 },
+              label: "Checkout service",
+            },
+          },
+        },
+      }),
+    );
+    expect(broadcast.ok).toBe(true);
+
+    for (const type of [
+      "Component",
+      "uml-component",
+      "components",
+      "component-diagram",
+      "uml",
+    ]) {
+      const unknown = parseServerFrame(
+        JSON.stringify({
+          type: "snapshot",
+          workspaceId: WORKSPACE_ID,
+          diagramId: DIAGRAM_ID,
+          version: 3,
+          document: {
+            ...document,
+            nodes: [
+              {
+                id: "n-unknown",
+                type,
+                position: { x: 0, y: 0 },
+                label: "Unknown",
+              },
+            ],
+            edges: [],
+          },
+        }),
+      );
+      expect(unknown.ok).toBe(false);
+    }
+  });
+
   test("compares canonical operations independent of key order", () => {
     const left = {
       opId: "op-1",

@@ -36,6 +36,9 @@ For example, primitive blue `#2459C4` → `--accent` → `--button-primary-bg`. 
 - Default controls are 36px high; primary form actions 40px. Icon controls have at least a 32px square hit area and an accessible label. Tooltips supplement labels and must appear on keyboard focus too.
 - Borders are 1px. Radius: controls 6px, panels/dialogs 10px, badges 999px. Most panels use borders without shadows. Floating menus/dialogs use `0 8px 24px rgb(23 32 51 / 12%)`; canvas nodes use a subtle `0 1px 3px rgb(23 32 51 / 8%)`.
 - Keep controls and text aligned to a shared baseline. Restrict motion to short 120–160ms state transitions; disable nonessential transitions for reduced-motion preference.
+- Inspector disclosure surfaces use the existing tokens without new raw values: a 320px right dock only while at least 560 CSS px of canvas remains after a 12px gap, or a full-width modal sheet on narrower widths. Both use one header (Inspector heading, visible Hide/Close, labeled native Panel select) and one internally scrolling body aligned to shared horizontal edges; inactive panels stay mounted and hidden. Panel controls are aligned to the same two inspector edges rather than separate cards, and long review text wraps inside the bounded body.
+
+## Component variants and states
 
 ## Component variants and states
 
@@ -55,7 +58,7 @@ All keyboard focus uses a 2px accent outline with a 2px white separation from th
 
 Canvas uses the app surface and a quiet 20px dot grid. Pan/zoom controls sit in the status bar. Edges use a 2px neutral stroke with clear arrowheads for directed connections; selected edges use a 3px accent stroke and a wider invisible hit area. Labels have a panel-coloured backing to remain legible over edges.
 
-Technical nodes use a shared 176px default width, 72px minimum height, 12px padding, a 20px Lucide icon and a two-line label. Routers, switches, firewalls, servers, databases and API services each have a distinct icon and visible type text. Node colour does not imply health or verification status. Generic rectangle/ellipse shapes and text use custom React Flow nodes; text nodes omit the technical header. Labels wrap, and long content is edited in the inspector rather than silently clipped without a way to read it.
+Technical nodes use a shared 176px default width, 72px minimum height, 12px padding, a 20px Lucide icon and a two-line label. Routers, switches, firewalls, clients, load balancers, servers, databases, API services and UML Components each have a distinct icon and visible type text. Node colour does not imply health or verification status. Generic rectangle/ellipse shapes and text use custom React Flow nodes; text nodes omit the technical header. Labels wrap, and long content is edited in the inspector rather than silently clipped without a way to read it.
 
 Selected nodes have a 2px accent border; focused nodes also have the separated focus ring. Connection handles are visible on hover, selection and keyboard focus, with an enlarged hit area. Remote selection uses an outer participant marker and name, keeping the local selection visually distinct. Comment counts are accessible buttons that open the anchored thread list. Deleted anchors are represented in the comments panel, never as fabricated active canvas elements.
 

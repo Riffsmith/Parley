@@ -17,9 +17,12 @@ describe("stencil creation", () => {
     ["router", "router", "Router", undefined],
     ["switch", "switch", "Switch", undefined],
     ["firewall", "firewall", "Firewall", undefined],
+    ["client", "client", "Client", undefined],
+    ["load-balancer", "load-balancer", "Load balancer", undefined],
     ["server", "server", "Server", undefined],
     ["database", "database", "Database", undefined],
     ["api-service", "api-service", "API service", undefined],
+    ["component", "component", "Component", undefined],
     ["rectangle", "shape", "Rectangle", "rectangle"],
     ["ellipse", "shape", "Ellipse", "ellipse"],
     ["text", "text", "Text", undefined],
@@ -70,6 +73,19 @@ describe("stencil creation", () => {
       expect(toDocument(reloaded.nodes, reloaded.edges, 7)).toEqual(draft);
     },
   );
+
+  test("gives every stencil its own glyph and exact visible label", () => {
+    const icons = Object.values(stencils).map((stencil) => stencil.icon);
+    expect(new Set(icons).size).toBe(icons.length);
+    expect(stencils.client.name).toBe("Client");
+    expect(stencils["load-balancer"].name).toBe("Load balancer");
+    expect(stencils.component.name).toBe("Component");
+    expect(stencils.client.type).toBe("client");
+    expect(stencils["load-balancer"].type).toBe("load-balancer");
+    expect(stencils.component.type).toBe("component");
+    // The UML Component badge must not reuse the Server glyph.
+    expect(stencils.component.icon).not.toBe(stencils.server.icon);
+  });
 
   test("allows the final slot and refuses further additions", () => {
     const nearlyFull = Array.from(

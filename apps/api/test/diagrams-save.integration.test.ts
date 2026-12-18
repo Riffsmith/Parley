@@ -1032,4 +1032,221 @@ describe("committed diagram operations", () => {
     expect(unchanged.version).toBe(cleared.version);
     expect(unchanged.document).toEqual(cleared.document);
   });
+
+  test("saves and reloads Client and Load balancer identities with mixed legacy connections", async () => {
+    const { workspace, owner, start } = await fixture();
+    const submitted: DiagramDocument = {
+      schemaVersion: 1,
+      version: start.version,
+      nodes: [
+        {
+          id: "n-client",
+          type: "client",
+          position: { x: 0, y: 0 },
+          label: "Client",
+        },
+        {
+          id: "n-lb",
+          type: "load-balancer",
+          position: { x: 200, y: 0 },
+          label: "Load balancer",
+        },
+        {
+          id: "n-server",
+          type: "server",
+          position: { x: 400, y: 0 },
+          label: "Old checkout",
+        },
+      ],
+      edges: [
+        { id: "e-client-lb", source: "n-client", target: "n-lb" },
+        { id: "e-lb-server", source: "n-lb", target: "n-server" },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      submitted,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = savedResponse.json<{ diagram: DiagramDetail }>().diagram;
+    expect(saved.version).toBe(start.version + 1);
+    expect(saved.document).toEqual({
+      ...submitted,
+      version: start.version + 1,
+    });
+
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json<{ diagram: DiagramDetail }>().diagram.document).toEqual(
+      saved.document,
+    );
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          actorId: owner.user.id,
+          workspaceId: workspace.id,
+          diagramId: start.id,
+        },
+        input,
+      );
+    await apply({
+      opId: "rename-client",
+      kind: "node.patch",
+      payload: { id: "n-client", changes: { label: "Returning buyer" } },
+    });
+    await apply({
+      opId: "resize-balancer",
+      kind: "node.patch",
+      payload: { id: "n-lb", changes: { size: { width: 240, height: 96 } } },
+    });
+    await apply({
+      opId: "color-balancer",
+      kind: "node.patch",
+      payload: { id: "n-lb", changes: { colorToken: "#12A4D9" } },
+    });
+    const row = await readDiagramRow(start.id);
+    expect(row.document.nodes.map((node) => node.type)).toEqual([
+      "client",
+      "load-balancer",
+      "server",
+    ]);
+    expect(row.document.nodes[0]).toMatchObject({
+      id: "n-client",
+      type: "client",
+      label: "Returning buyer",
+    });
+    expect(row.document.nodes[1]).toMatchObject({
+      id: "n-lb",
+      type: "load-balancer",
+      label: "Load balancer",
+      size: { width: 240, height: 96 },
+      colorToken: "#12A4D9",
+    });
+    expect(row.document.edges).toEqual(submitted.edges);
+
+    const reloaded = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(reloaded.statusCode).toBe(200);
+    expect(
+      reloaded.json<{ diagram: DiagramDetail }>().diagram.document,
+    ).toEqual(row.document);
+  });
+
+  test("saves and reloads a UML Component with mixed legacy connections and preserves it across edits", async () => {
+    const { workspace, owner, start } = await fixture();
+    const submitted: DiagramDocument = {
+      schemaVersion: 1,
+      version: start.version,
+      nodes: [
+        {
+          id: "n-component",
+          type: "component",
+          position: { x: 0, y: 0 },
+          label: "Component",
+        },
+        {
+          id: "n-database",
+          type: "database",
+          position: { x: 200, y: 0 },
+          label: "PostgreSQL",
+        },
+      ],
+      edges: [
+        {
+          id: "e-component-db",
+          source: "n-component",
+          target: "n-database",
+          label: "SQL",
+        },
+      ],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      submitted,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const saved = savedResponse.json<{ diagram: DiagramDetail }>().diagram;
+    expect(saved.version).toBe(start.version + 1);
+    expect(saved.document).toEqual({
+      ...submitted,
+      version: start.version + 1,
+    });
+
+    const fetched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json<{ diagram: DiagramDetail }>().diagram.document).toEqual(
+      saved.document,
+    );
+
+    const apply = (input: unknown) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          actorId: owner.user.id,
+          workspaceId: workspace.id,
+          diagramId: start.id,
+        },
+        input,
+      );
+    // Renaming must keep the canonical component identity; the labeled
+    // connection is an ordinary existing edge, not a UML relationship.
+    await apply({
+      opId: "rename-component",
+      kind: "node.patch",
+      payload: { id: "n-component", changes: { label: "Checkout service" } },
+    });
+    await apply({
+      opId: "resize-component",
+      kind: "node.patch",
+      payload: {
+        id: "n-component",
+        changes: { size: { width: 240, height: 96 } },
+      },
+    });
+    await apply({
+      opId: "recolor-component",
+      kind: "node.patch",
+      payload: { id: "n-component", changes: { colorToken: "#12A4D9" } },
+    });
+    const row = await readDiagramRow(start.id);
+    expect(row.document.nodes).toEqual([
+      {
+        id: "n-component",
+        type: "component",
+        position: { x: 0, y: 0 },
+        label: "Checkout service",
+        size: { width: 240, height: 96 },
+        colorToken: "#12A4D9",
+      },
+      submitted.nodes[1],
+    ]);
+    expect(row.document.edges).toEqual(submitted.edges);
+
+    const reloaded = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspace.id}/diagrams/${start.id}`,
+      headers: cookieHeader(owner.cookie),
+    });
+    expect(reloaded.statusCode).toBe(200);
+    expect(
+      reloaded.json<{ diagram: DiagramDetail }>().diagram.document,
+    ).toEqual(row.document);
+  });
 });

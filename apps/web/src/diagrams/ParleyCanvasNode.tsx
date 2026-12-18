@@ -100,6 +100,7 @@ export const ParleyCanvasNode = memo(function ParleyCanvasNode({
                   size: { width: params.width, height: params.height },
                 })
               }
+              onResizeStart={() => resizeContext.onResizeStart(id)}
               onResizeEnd={(_event, params) =>
                 resizeContext.onResizeEnd(id, {
                   position: { x: params.x, y: params.y },

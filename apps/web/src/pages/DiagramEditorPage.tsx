@@ -1,12 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type MouseEvent,
 } from "react";
-import { AlertTriangle, ArrowLeft, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, PanelRight, Trash2, X } from "lucide-react";
 import {
   Background,
   BackgroundVariant,
@@ -30,6 +31,7 @@ import {
 import type { ApiError } from "../api/client.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { EditorWorkspaceNavigation } from "../components/EditorWorkspaceNavigation.tsx";
 import { FormAlert } from "../components/FormAlert.tsx";
 import {
   ParticipantList,
@@ -42,6 +44,7 @@ import { DiagramHistory } from "../diagrams/DiagramHistory.tsx";
 import { DiagramProperties } from "../diagrams/DiagramProperties.tsx";
 import { DiagramRevisionPreview } from "../diagrams/DiagramRevisionPreview.tsx";
 import { ParleyCanvasNode } from "../diagrams/ParleyCanvasNode.tsx";
+import { StencilPalette } from "../diagrams/StencilPalette.tsx";
 import { nodeResizeIntent, type NodeGeometry } from "../diagrams/nodeResize.ts";
 import { NodeResizeContext } from "../diagrams/nodeResizeContext.ts";
 import {
@@ -63,6 +66,26 @@ import {
 import { LiveDiagramEditor } from "../diagrams/liveEditor.ts";
 import { describeLiveStatus } from "../diagrams/livePresentation.ts";
 import {
+  inspectorCanDock,
+  inspectorCloseLabel,
+  inspectorHideLabel,
+  inspectorOpenFocusTarget,
+  inspectorPanelFieldLabel,
+  inspectorPanelOptions,
+  inspectorSurfaceFor,
+  inspectorTriggerLabel,
+  isInspectorPanel,
+  previewCloseFocusTarget,
+  readInspectorPreference,
+  resolveInspectorDockEscape,
+  shouldRestoreInspectorTriggerFocus,
+  writeInspectorPreference,
+  type InspectorCloseReason,
+  type InspectorPanel,
+  type InspectorPreference,
+  type InspectorSurface,
+} from "../diagrams/inspector.ts";
+import {
   diagramSelection,
   type PropertyEdit,
   type PropertyTarget,
@@ -71,7 +94,7 @@ import {
   createStencilNode,
   stencilLimitReached,
   stencilPlacement,
-  stencils,
+  type Stencil,
 } from "../diagrams/stencils.ts";
 import { useRouter, matchRoute, type RoutePath } from "../router.tsx";
 import {
@@ -92,6 +115,14 @@ type LoadState =
       source: "diagram" | "workspace";
       error: ApiError;
     };
+
+type InspectorFocusRequest =
+  | "selector"
+  | "trigger"
+  | "properties-label"
+  | "properties-heading"
+  | "history-heading"
+  | "decisions-heading";
 
 function mergeDocumentIntoFlow(
   document: DiagramDocument,
@@ -173,8 +204,27 @@ export function DiagramEditorPage({
   const { getWorkspace, getDiagram } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const navigationOverlayHostRef = useRef<HTMLDivElement>(null);
   const propertiesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const historyHeadingRef = useRef<HTMLHeadingElement>(null);
+  const decisionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const propertyLabelRef = useRef<HTMLTextAreaElement>(null);
+  const suspendBlurCommitRef = useRef(false);
+  const blurResetFrameRef = useRef<number | null>(null);
+  const inspectorGridRef = useRef<HTMLDivElement>(null);
+  const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
+  const inspectorSelectorRef = useRef<HTMLSelectElement>(null);
+  const inspectorDialogRef = useRef<HTMLDialogElement>(null);
+  const previewOpenerRef = useRef<InspectorPanel | null>(null);
+  const activeGesturesRef = useRef<Set<string>>(new Set());
+  const pendingLayoutRef = useRef(false);
+  const canDockRef = useRef(false);
+  const sheetOpenRef = useRef(false);
+  const appliedLayoutRef = useRef<{ canDock: boolean; dockOpen: boolean }>({
+    canDock: false,
+    dockOpen: false,
+  });
+  const pendingFocusRef = useRef<InspectorFocusRequest | null>(null);
   const activeRef = useRef(false);
   const controllerRef = useRef<LiveDiagramEditor | null>(null);
   const activeUserIdRef = useRef<string | null>(auth.user?.id ?? null);
@@ -216,12 +266,33 @@ export function DiagramEditorPage({
   > | null>(null);
   const [placementError, setPlacementError] = useState(false);
   const [propertyDraftDirty, setPropertyDraftDirty] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<
-    "properties" | "comments" | "history" | "decisions"
-  >("properties");
+  const authUserId = auth.user?.id ?? null;
+  const [inspectorPreference, setInspectorPreference] =
+    useState<InspectorPreference>(() =>
+      readInspectorPreference(auth.user?.id ?? null),
+    );
+  const preferenceRef = useRef(inspectorPreference);
+  preferenceRef.current = inspectorPreference;
+  const preferenceVisibleRef = useRef(inspectorPreference.visible);
+  const preferenceUserRef = useRef(authUserId);
+  const [inspectorLayout, setInspectorLayout] = useState<{
+    canDock: boolean;
+    dockOpen: boolean;
+  }>({ canDock: false, dockOpen: false });
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const inspectorPanel = inspectorPreference.panel;
+  const inspectorPanelRef = useRef<InspectorPanel>(inspectorPanel);
+  inspectorPanelRef.current = inspectorPanel;
+  const inspectorSurface = inspectorSurfaceFor({
+    canDock: inspectorLayout.canDock,
+    desktopVisible: inspectorLayout.dockOpen,
+    sheetOpen,
+  });
+  const inspectorSurfaceRef = useRef<InspectorSurface>(inspectorSurface);
+  inspectorSurfaceRef.current = inspectorSurface;
+  const previousInspectorSurfaceRef = useRef<InspectorSurface>("closed");
   const [previewRevision, setPreviewRevision] =
     useState<DiagramRevisionDetail | null>(null);
-  const pendingPropertyFocusRef = useRef(false);
   const [confirmExit, setConfirmExit] = useState(false);
   const [pendingExitPath, setPendingExitPath] = useState<RoutePath | null>(
     null,
@@ -239,10 +310,232 @@ export function DiagramEditorPage({
     activeUserIdRef.current = auth.user?.id ?? null;
   }, [auth.user?.id]);
 
+  const clearBlurSuppression = useCallback(() => {
+    if (blurResetFrameRef.current !== null) {
+      window.cancelAnimationFrame(blurResetFrameRef.current);
+      blurResetFrameRef.current = null;
+    }
+    suspendBlurCommitRef.current = false;
+  }, []);
+
+  const scheduleBlurSuppressionReset = useCallback(() => {
+    if (blurResetFrameRef.current !== null) {
+      window.cancelAnimationFrame(blurResetFrameRef.current);
+    }
+    blurResetFrameRef.current = window.requestAnimationFrame(() => {
+      blurResetFrameRef.current = null;
+      suspendBlurCommitRef.current = false;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (blurResetFrameRef.current !== null) {
+        window.cancelAnimationFrame(blurResetFrameRef.current);
+      }
+    };
+  }, []);
+
+  // Releasing a pointer anywhere ends the brief blur-suppression window even
+  // when the press started on Hide/Inspector and was dragged away before click.
+  useEffect(() => {
+    function releasePointer(): void {
+      if (suspendBlurCommitRef.current) {
+        scheduleBlurSuppressionReset();
+      }
+    }
+    document.addEventListener("pointerup", releasePointer, true);
+    document.addEventListener("pointercancel", releasePointer, true);
+    return () => {
+      document.removeEventListener("pointerup", releasePointer, true);
+      document.removeEventListener("pointercancel", releasePointer, true);
+    };
+  }, [scheduleBlurSuppressionReset]);
+
+  const persistInspectorPreference = useCallback(
+    (next: InspectorPreference) => {
+      preferenceRef.current = next;
+      preferenceVisibleRef.current = next.visible;
+      setInspectorPreference(next);
+      writeInspectorPreference(authUserId, next);
+    },
+    [authUserId],
+  );
+
+  // Dock layout changes are applied only when no pan, wheel zoom, node drag,
+  // selection drag, connection drag or corner resize is in progress. A
+  // pending change waits for every active gesture to settle.
+  const applyInspectorLayout = useCallback(() => {
+    if (activeGesturesRef.current.size > 0) {
+      pendingLayoutRef.current = true;
+      return;
+    }
+    pendingLayoutRef.current = false;
+    const nextCanDock = canDockRef.current;
+    const nextDockOpen = nextCanDock && preferenceVisibleRef.current;
+    const previous = appliedLayoutRef.current;
+    if (
+      previous.canDock === nextCanDock &&
+      previous.dockOpen === nextDockOpen
+    ) {
+      return;
+    }
+    const previousOpen = previous.canDock
+      ? previous.dockOpen
+      : sheetOpenRef.current;
+    const nextSheetOpen = nextCanDock
+      ? false
+      : previous.canDock
+        ? preferenceVisibleRef.current
+        : sheetOpenRef.current;
+    const nextOpen = nextCanDock ? nextDockOpen : nextSheetOpen;
+    if (previousOpen && (previous.canDock !== nextCanDock || !nextOpen)) {
+      // Hiding or moving between dock and sheet must not let blur commit or
+      // discard a local Properties label draft.
+      suspendBlurCommitRef.current = true;
+    }
+    appliedLayoutRef.current = {
+      canDock: nextCanDock,
+      dockOpen: nextDockOpen,
+    };
+    setInspectorLayout({ canDock: nextCanDock, dockOpen: nextDockOpen });
+    if (sheetOpenRef.current !== nextSheetOpen) {
+      sheetOpenRef.current = nextSheetOpen;
+      setSheetOpen(nextSheetOpen);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (loadState.status !== "ready" || workspace === null) {
+      return;
+    }
+    const element = inspectorGridRef.current;
+    if (!element) {
+      return;
+    }
+    const measure = () => {
+      canDockRef.current = inspectorCanDock(
+        element.getBoundingClientRect().width,
+      );
+      applyInspectorLayout();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [applyInspectorLayout, loadState.status, workspace]);
+
+  const beginGesture = useCallback((key: string) => {
+    activeGesturesRef.current.add(key);
+  }, []);
+
+  const endGesture = useCallback(
+    (key: string) => {
+      activeGesturesRef.current.delete(key);
+      if (activeGesturesRef.current.size === 0 && pendingLayoutRef.current) {
+        applyInspectorLayout();
+      }
+    },
+    [applyInspectorLayout],
+  );
+
+  // The same dialog host is a non-modal dock in the grid or a native modal
+  // sheet. It stays mounted for the life of the editor, so panels and drafts
+  // survive hide, panel changes and dock-sheet transitions.
+  useLayoutEffect(() => {
+    const dialog = inspectorDialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    const previous = previousInspectorSurfaceRef.current;
+    previousInspectorSurfaceRef.current = inspectorSurface;
+    const activeElement = document.activeElement;
+    if (
+      suspendBlurCommitRef.current &&
+      activeElement instanceof HTMLElement &&
+      dialog.contains(activeElement)
+    ) {
+      // Dispatch the blur while suppression is guaranteed active, instead of
+      // leaving it to a later style recalc after the suppression frame clears.
+      activeElement.blur();
+    }
+    if (inspectorSurface === "closed") {
+      if (dialog.open) {
+        dialog.close();
+      }
+      return;
+    }
+    const preserveFocus =
+      previous !== "closed" &&
+      previous !== inspectorSurface &&
+      activeElement instanceof HTMLElement &&
+      dialog.contains(activeElement)
+        ? activeElement
+        : null;
+    if (inspectorSurface === "dock") {
+      if (dialog.open && dialog.matches(":modal")) {
+        dialog.close();
+      }
+      if (!dialog.open) {
+        dialog.show();
+      }
+    } else {
+      if (dialog.open) {
+        dialog.close();
+      }
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    }
+    if (
+      preserveFocus &&
+      dialog.open &&
+      dialog.contains(preserveFocus) &&
+      !preserveFocus.matches(":disabled")
+    ) {
+      preserveFocus.focus();
+    }
+    // The host unmounts while loading or recovering and remounts in the same
+    // surface, so the ready/workspace/diagram transition must re-show it.
+  }, [diagramId, inspectorSurface, loadState.status, workspace]);
+
+  useEffect(() => {
+    if (!suspendBlurCommitRef.current) {
+      return;
+    }
+    scheduleBlurSuppressionReset();
+  }, [inspectorSurface, scheduleBlurSuppressionReset]);
+
+  useEffect(() => {
+    if (preferenceUserRef.current === authUserId) {
+      return;
+    }
+    preferenceUserRef.current = authUserId;
+    const previousOpen =
+      appliedLayoutRef.current.dockOpen || sheetOpenRef.current;
+    if (previousOpen) {
+      suspendBlurCommitRef.current = true;
+      scheduleBlurSuppressionReset();
+    }
+    const next = readInspectorPreference(authUserId);
+    preferenceRef.current = next;
+    preferenceVisibleRef.current = next.visible;
+    setInspectorPreference(next);
+    sheetOpenRef.current = false;
+    setSheetOpen(false);
+    applyInspectorLayout();
+  }, [applyInspectorLayout, authUserId, scheduleBlurSuppressionReset]);
+
   // A saved-revision preview belongs to one diagram/account scope. Opening or
   // closing it never replaces the live graph or disturbs the live connection.
   useEffect(() => {
+    previewOpenerRef.current = null;
     setPreviewRevision(null);
+    if (sheetOpenRef.current) {
+      suspendBlurCommitRef.current = true;
+      sheetOpenRef.current = false;
+      setSheetOpen(false);
+    }
   }, [scope]);
 
   // The preview is not a live presence surface: hide the live cursor while it
@@ -301,6 +594,14 @@ export function DiagramEditorPage({
     setPreviewRevision(null);
     setConfirmExit(false);
     setPendingExitPath(null);
+    // A data reload behaves like a fresh entry for the transient narrow sheet.
+    // Desktop visibility/panel preference stays remembered separately.
+    if (sheetOpenRef.current) {
+      sheetOpenRef.current = false;
+      setSheetOpen(false);
+    }
+    clearBlurSuppression();
+    pendingFocusRef.current = null;
 
     void Promise.all([
       getDiagram(workspaceId, diagramId, controller.signal),
@@ -345,7 +646,14 @@ export function DiagramEditorPage({
       active = false;
       controller.abort();
     };
-  }, [getDiagram, getWorkspace, reloadGeneration, workspaceId, diagramId]);
+  }, [
+    clearBlurSuppression,
+    getDiagram,
+    getWorkspace,
+    reloadGeneration,
+    workspaceId,
+    diagramId,
+  ]);
 
   useEffect(() => {
     if (loadState.status === "ready") {
@@ -389,35 +697,182 @@ export function DiagramEditorPage({
     (live?.recoveryUnconfirmedCount ?? 0) > 0 ||
     propertyDraftDirty;
 
+  const handleNodeResizeStart = useCallback(() => {
+    beginGesture("resize");
+  }, [beginGesture]);
   const handleNodeResizeEnd = useCallback(
     (nodeId: string, geometry: NodeGeometry) => {
-      const controller = controllerRef.current;
-      if (
-        !canEdit ||
-        previewRevision !== null ||
-        !liveDocument ||
-        !controller
-      ) {
-        return;
-      }
-      const node = liveDocument.nodes.find((item) => item.id === nodeId);
-      if (!node) {
-        return;
-      }
-      const intent = nodeResizeIntent(node, geometry);
-      if (intent) {
-        controller.enqueue(intent);
+      try {
+        const controller = controllerRef.current;
+        if (
+          !canEdit ||
+          previewRevision !== null ||
+          !liveDocument ||
+          !controller
+        ) {
+          return;
+        }
+        const node = liveDocument.nodes.find((item) => item.id === nodeId);
+        if (!node) {
+          return;
+        }
+        const intent = nodeResizeIntent(node, geometry);
+        if (intent) {
+          controller.enqueue(intent);
+        }
+      } finally {
+        endGesture("resize");
       }
     },
-    [canEdit, liveDocument, previewRevision],
+    [canEdit, endGesture, liveDocument, previewRevision],
   );
   const resizeContext = useMemo(
     () => ({
       canResize: canEdit && previewRevision === null,
+      onResizeStart: handleNodeResizeStart,
       onResizeEnd: handleNodeResizeEnd,
     }),
-    [canEdit, handleNodeResizeEnd, previewRevision],
+    [canEdit, handleNodeResizeEnd, handleNodeResizeStart, previewRevision],
   );
+
+  const dismissInspector = useCallback(
+    (reason: InspectorCloseReason) => {
+      suspendBlurCommitRef.current = true;
+      const next = { ...preferenceRef.current, visible: false };
+      persistInspectorPreference(next);
+      pendingFocusRef.current = shouldRestoreInspectorTriggerFocus(reason)
+        ? "trigger"
+        : null;
+      if (appliedLayoutRef.current.canDock) {
+        applyInspectorLayout();
+      } else if (sheetOpenRef.current) {
+        sheetOpenRef.current = false;
+        setSheetOpen(false);
+      }
+    },
+    [applyInspectorLayout, persistInspectorPreference],
+  );
+
+  const openInspector = useCallback(
+    (withPropertiesShortcut: boolean) => {
+      clearBlurSuppression();
+      const nextPanel = withPropertiesShortcut
+        ? "properties"
+        : preferenceRef.current.panel;
+      persistInspectorPreference({ visible: true, panel: nextPanel });
+      if (withPropertiesShortcut) {
+        const editingAvailable =
+          !editingLocked &&
+          (selection.kind === "node" || selection.kind === "edge");
+        pendingFocusRef.current =
+          inspectorOpenFocusTarget({
+            viaPropertiesShortcut: true,
+            editingAvailable,
+          }) === "label"
+            ? "properties-label"
+            : "properties-heading";
+      } else {
+        pendingFocusRef.current = "selector";
+      }
+      if (appliedLayoutRef.current.canDock) {
+        applyInspectorLayout();
+      } else if (!canDockRef.current) {
+        sheetOpenRef.current = true;
+        setSheetOpen(true);
+      } else {
+        sheetOpenRef.current = false;
+        setSheetOpen(false);
+        applyInspectorLayout();
+      }
+    },
+    [
+      applyInspectorLayout,
+      clearBlurSuppression,
+      editingLocked,
+      persistInspectorPreference,
+      selection.kind,
+    ],
+  );
+
+  useEffect(() => {
+    const request = pendingFocusRef.current;
+    if (request === null) {
+      return;
+    }
+    if (request === "trigger") {
+      if (inspectorSurface !== "closed") {
+        return;
+      }
+    } else if (inspectorSurface === "closed") {
+      return;
+    }
+    pendingFocusRef.current = null;
+    switch (request) {
+      case "trigger":
+        inspectorTriggerRef.current?.focus();
+        break;
+      case "selector":
+        inspectorSelectorRef.current?.focus();
+        break;
+      case "properties-label": {
+        const label = propertyLabelRef.current;
+        if (!editingLocked && label) {
+          label.focus();
+          const end = label.value.length;
+          label.setSelectionRange(end, end);
+        } else {
+          propertiesHeadingRef.current?.focus();
+        }
+        break;
+      }
+      case "properties-heading":
+        propertiesHeadingRef.current?.focus();
+        break;
+      case "history-heading":
+        (historyHeadingRef.current ?? inspectorSelectorRef.current)?.focus();
+        break;
+      case "decisions-heading":
+        (decisionsHeadingRef.current ?? inspectorSelectorRef.current)?.focus();
+        break;
+    }
+  }, [editingLocked, inspectorPanel, inspectorSurface, previewRevision]);
+
+  useEffect(() => {
+    if (inspectorSurface !== "dock") {
+      return;
+    }
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key !== "Escape" || event.isComposing) {
+        return;
+      }
+      const dialog = inspectorDialogRef.current;
+      const active = document.activeElement;
+      const focusWithinInspector =
+        (dialog?.contains(active) ?? false) ||
+        inspectorTriggerRef.current === active;
+      const anotherModalDialog = Array.from(
+        document.querySelectorAll("dialog[open]"),
+      ).some((item) => item !== dialog && item.matches(":modal"));
+      const higherPriorityOverlayOpen =
+        anotherModalDialog ||
+        document.getElementById("revision-preview-heading") !== null;
+      if (
+        !resolveInspectorDockEscape({
+          focusWithinInspector,
+          higherPriorityOverlayOpen,
+          defaultPrevented: event.defaultPrevented,
+        })
+      ) {
+        return;
+      }
+      event.preventDefault();
+      dismissInspector("escape");
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dismissInspector, inspectorSurface]);
 
   useEffect(() => {
     if (!hasPendingWork) {
@@ -651,26 +1106,30 @@ export function DiagramEditorPage({
     node: ParleyNode,
     draggedNodes: ParleyNode[],
   ): void {
-    setFlowDraft((current) => ({
-      ...current,
-      nodes: current.nodes.map((item) =>
-        item.dragging ? { ...item, dragging: false } : item,
-      ),
-    }));
-    if (!canEdit || !liveDocument || !controllerRef.current) {
-      return;
-    }
-    const moved = draggedNodes.length > 0 ? draggedNodes : [node];
-    const positions = new Map<string, { x: number; y: number }>();
-    for (const item of moved) {
-      positions.set(item.id, {
-        x: item.position.x,
-        y: item.position.y,
-      });
-    }
-    const intents = moveIntents(liveDocument.nodes, positions);
-    if (intents.length > 0) {
-      controllerRef.current.enqueueAll(intents);
+    try {
+      setFlowDraft((current) => ({
+        ...current,
+        nodes: current.nodes.map((item) =>
+          item.dragging ? { ...item, dragging: false } : item,
+        ),
+      }));
+      if (!canEdit || !liveDocument || !controllerRef.current) {
+        return;
+      }
+      const moved = draggedNodes.length > 0 ? draggedNodes : [node];
+      const positions = new Map<string, { x: number; y: number }>();
+      for (const item of moved) {
+        positions.set(item.id, {
+          x: item.position.x,
+          y: item.position.y,
+        });
+      }
+      const intents = moveIntents(liveDocument.nodes, positions);
+      if (intents.length > 0) {
+        controllerRef.current.enqueueAll(intents);
+      }
+    } finally {
+      endGesture("node-drag");
     }
   }
 
@@ -731,9 +1190,7 @@ export function DiagramEditorPage({
     return false;
   }
 
-  function handleAddStencil(
-    stencil: (typeof stencils)[keyof typeof stencils],
-  ): void {
+  function handleAddStencil(stencil: Stencil): void {
     const canvas = canvasRef.current;
     if (
       !canEdit ||
@@ -794,26 +1251,35 @@ export function DiagramEditorPage({
   }
 
   /**
-   * F2 opens Properties even when the Comments inspector tab is showing. The
-   * hidden panel becomes visible first, then the caret moves in an effect
-   * once the field is focusable again.
+   * F2 explicitly opens Properties even when the inspector is closed or
+   * another panel is selected. The pending focus lands on the label end (or
+   * the Properties heading when editing is unavailable) once it is visible.
    */
   function focusProperties(): void {
-    if (inspectorTab !== "properties") {
-      pendingPropertyFocusRef.current = true;
-      setInspectorTab("properties");
+    if (inspectorSurface === "closed") {
+      openInspector(true);
       return;
     }
+    if (inspectorPanel !== "properties") {
+      persistInspectorPreference({
+        ...preferenceRef.current,
+        panel: "properties",
+      });
+      const editingAvailable =
+        !editingLocked &&
+        (selection.kind === "node" || selection.kind === "edge");
+      pendingFocusRef.current =
+        inspectorOpenFocusTarget({
+          viaPropertiesShortcut: true,
+          editingAvailable,
+        }) === "label"
+          ? "properties-label"
+          : "properties-heading";
+      return;
+    }
+    pendingFocusRef.current = null;
     focusPropertyField();
   }
-
-  useEffect(() => {
-    if (inspectorTab === "properties" && pendingPropertyFocusRef.current) {
-      pendingPropertyFocusRef.current = false;
-      focusPropertyField();
-    }
-    // Only a tab change into Properties completes the deferred focus.
-  }, [inspectorTab]);
 
   function handleBackClick(event: MouseEvent<HTMLAnchorElement>): void {
     if (
@@ -858,12 +1324,61 @@ export function DiagramEditorPage({
     controllerRef.current?.setPropertyTextDirty(dirty);
   }, []);
 
+  function handleInspectorPanelChange(panel: InspectorPanel): void {
+    if (panel === inspectorPanel) {
+      return;
+    }
+    persistInspectorPreference({ ...preferenceRef.current, panel });
+  }
+
   const handlePreviewChange = useCallback(
-    (revision: DiagramRevisionDetail | null) => {
-      setPreviewRevision(revision);
+    (opener: InspectorPanel, revision: DiagramRevisionDetail | null) => {
+      if (revision !== null) {
+        previewOpenerRef.current = opener;
+        if (inspectorSurfaceRef.current === "sheet") {
+          suspendBlurCommitRef.current = true;
+          sheetOpenRef.current = false;
+          setSheetOpen(false);
+          pendingFocusRef.current = null;
+        }
+        setPreviewRevision(revision);
+        return;
+      }
+      const openerPanel = previewOpenerRef.current;
+      previewOpenerRef.current = null;
+      const target = previewCloseFocusTarget({
+        openerPanel,
+        activePanel: inspectorPanelRef.current,
+        surfaceOpen: inspectorSurfaceRef.current !== "closed",
+      });
+      if (target === "trigger") {
+        pendingFocusRef.current = "trigger";
+      } else if (target === "opener" && openerPanel === "history") {
+        pendingFocusRef.current = "history-heading";
+      } else if (target === "opener" && openerPanel === "decisions") {
+        pendingFocusRef.current = "decisions-heading";
+      } else {
+        pendingFocusRef.current = "selector";
+      }
+      setPreviewRevision(null);
     },
     [],
   );
+  const handleHistoryPreviewChange = useCallback(
+    (revision: DiagramRevisionDetail | null) => {
+      handlePreviewChange("history", revision);
+    },
+    [handlePreviewChange],
+  );
+  const handleDecisionsPreviewChange = useCallback(
+    (revision: DiagramRevisionDetail | null) => {
+      handlePreviewChange("decisions", revision);
+    },
+    [handlePreviewChange],
+  );
+  const handlePreviewClose = useCallback(() => {
+    handlePreviewChange("history", null);
+  }, [handlePreviewChange]);
 
   const backToWorkspaces = (
     <a
@@ -982,14 +1497,23 @@ export function DiagramEditorPage({
     >
       <div className="flex flex-col gap-3 border-b border-border-subtle pb-4 xl:flex-row xl:items-start xl:justify-between">
         <div className="min-w-0">
-          <a
-            href={`/workspaces/${workspaceId}`}
-            onClick={handleBackClick}
-            className="inline-flex items-center gap-2 text-body text-text-secondary hover:text-text-primary"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span className="break-words">Back to {workspace.name}</span>
-          </a>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <EditorWorkspaceNavigation
+              currentWorkspaceId={workspaceId}
+              overlayHostRef={navigationOverlayHostRef}
+              previewOpen={previewRevision !== null}
+              sheetBlocked={inspectorSurface === "sheet"}
+              onNavigate={requestExit}
+            />
+            <a
+              href={`/workspaces/${workspaceId}`}
+              onClick={handleBackClick}
+              className="inline-flex items-center gap-2 text-body text-text-secondary hover:text-text-primary"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span className="break-words">Back to {workspace.name}</span>
+            </a>
+          </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1
               id="diagram-editor-heading"
@@ -1083,47 +1607,69 @@ export function DiagramEditorPage({
         </div>
       ) : null}
 
-      <div className="mt-3">
-        <div
-          role="group"
-          aria-label="Add diagram elements"
-          className="flex flex-wrap items-center gap-1.5"
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <StencilPalette
+            addDisabled={
+              editingLocked || !flow?.viewportInitialized || atNodeLimit
+            }
+            onAdd={handleAddStencil}
+          />
+          <div role="status" className="text-helper text-text-secondary">
+            {atNodeLimit ? (
+              <p className="mt-2">
+                This diagram has reached the {diagramLimits.maxNodes}-element
+                limit. Delete an element to add another.
+              </p>
+            ) : placementError ? (
+              <p className="mt-2">
+                Pan back toward the diagram or use Fit view before adding
+                another element.
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <button
+          ref={inspectorTriggerRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={inspectorSurface !== "closed"}
+          aria-controls="diagram-inspector"
+          onPointerDown={() => {
+            suspendBlurCommitRef.current = true;
+          }}
+          onPointerUp={scheduleBlurSuppressionReset}
+          onPointerCancel={scheduleBlurSuppressionReset}
+          onClick={() => {
+            if (inspectorSurface === "closed") {
+              openInspector(false);
+            } else {
+              dismissInspector("toggle");
+            }
+          }}
+          className="parley-button parley-button--secondary parley-button--auto h-9 shrink-0"
         >
-          {Object.values(stencils).map((stencil) => (
-            <button
-              key={stencil.name}
-              type="button"
-              aria-label={`Add ${stencil.name}`}
-              onClick={() => handleAddStencil(stencil)}
-              disabled={
-                editingLocked || !flow?.viewportInitialized || atNodeLimit
-              }
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-control border border-border-subtle bg-surface-panel px-2 text-helper font-medium text-text-primary enabled:hover:border-border-control enabled:hover:bg-surface-muted disabled:opacity-50"
-            >
-              <stencil.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {stencil.name}
-            </button>
-          ))}
-        </div>
-        <div role="status" className="text-helper text-text-secondary">
-          {atNodeLimit ? (
-            <p className="mt-2">
-              This diagram has reached the {diagramLimits.maxNodes}-element
-              limit. Delete an element to add another.
-            </p>
-          ) : placementError ? (
-            <p className="mt-2">
-              Pan back toward the diagram or use Fit view before adding another
-              element.
-            </p>
-          ) : null}
-        </div>
+          <PanelRight className="h-4 w-4" aria-hidden="true" />
+          <span>{inspectorTriggerLabel}</span>
+        </button>
       </div>
 
-      <div className="mt-3 grid min-w-0 flex-1 gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_15rem] lg:grid-rows-[minmax(0,1fr)]">
+      <div
+        ref={inspectorGridRef}
+        className={`relative mt-3 grid min-w-0 flex-1 gap-[12px] lg:min-h-0 lg:grid-rows-[minmax(0,1fr)] ${
+          inspectorLayout.dockOpen
+            ? "grid-cols-[minmax(0,1fr)_320px]"
+            : "grid-cols-[minmax(0,1fr)]"
+        }`}
+      >
+        <div
+          ref={navigationOverlayHostRef}
+          className="pointer-events-none absolute inset-y-0 left-0 z-20 w-56"
+        />
         <div className="flex min-w-0 flex-col lg:min-h-0">
           <div
             ref={canvasRef}
+            data-parley-canvas
             role="group"
             aria-label="Canvas editing area"
             aria-describedby="diagram-canvas-help"
@@ -1171,7 +1717,16 @@ export function DiagramEditorPage({
                   onNodesChange={handleNodesChange}
                   onEdgesChange={handleEdgesChange}
                   onConnect={handleConnect}
+                  onMoveStart={() => beginGesture("move")}
+                  onMoveEnd={() => endGesture("move")}
+                  onNodeDragStart={() => beginGesture("node-drag")}
                   onNodeDragStop={handleNodeDragStop}
+                  onSelectionDragStart={() => beginGesture("selection-drag")}
+                  onSelectionDragStop={() => endGesture("selection-drag")}
+                  onSelectionStart={() => beginGesture("selection")}
+                  onSelectionEnd={() => endGesture("selection")}
+                  onConnectStart={() => beginGesture("connect")}
+                  onConnectEnd={() => endGesture("connect")}
                   onBeforeDelete={handleBeforeDelete}
                   onInit={setFlow}
                   className="parley-flow"
@@ -1219,7 +1774,7 @@ export function DiagramEditorPage({
                 <DiagramRevisionPreview
                   key={previewRevision.id}
                   revision={previewRevision}
-                  onClose={() => handlePreviewChange(null)}
+                  onClose={handlePreviewClose}
                 />
               </div>
             ) : null}
@@ -1234,140 +1789,165 @@ export function DiagramEditorPage({
             or F2 to edit its properties.
           </p>
         </div>
-        <div className="flex min-w-0 flex-col gap-3 lg:h-full lg:min-h-0">
-          <div
-            role="group"
-            aria-label="Inspector panels"
-            className="inline-flex max-w-full flex-wrap self-start rounded-control border border-border-subtle bg-surface-muted p-0.5"
-          >
-            <button
-              type="button"
-              aria-pressed={inspectorTab === "properties"}
-              onClick={() => setInspectorTab("properties")}
-              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
-                inspectorTab === "properties"
-                  ? "bg-surface-panel text-text-primary"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              Properties
-            </button>
-            <button
-              type="button"
-              aria-pressed={inspectorTab === "comments"}
-              onClick={() => setInspectorTab("comments")}
-              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
-                inspectorTab === "comments"
-                  ? "bg-surface-panel text-text-primary"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              Comments
-            </button>
-            <button
-              type="button"
-              aria-pressed={inspectorTab === "history"}
-              onClick={() => setInspectorTab("history")}
-              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
-                inspectorTab === "history"
-                  ? "bg-surface-panel text-text-primary"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              History
-            </button>
-            <button
-              type="button"
-              aria-pressed={inspectorTab === "decisions"}
-              onClick={() => setInspectorTab("decisions")}
-              className={`min-h-7 rounded-[4px] px-2 text-helper font-medium ${
-                inspectorTab === "decisions"
-                  ? "bg-surface-panel text-text-primary"
-                  : "text-text-secondary hover:text-text-primary"
-              }`}
-            >
-              Decisions
-            </button>
+
+        {/* One always-mounted dialog host: a right dock when at least 560px of
+            drawing width remains, a labeled modal sheet otherwise. Panels stay
+            mounted across hide, panel changes and dock-sheet transitions. */}
+        <dialog
+          ref={inspectorDialogRef}
+          id="diagram-inspector"
+          aria-labelledby="diagram-inspector-heading"
+          hidden={inspectorSurface === "closed"}
+          onCancel={(event) => {
+            event.preventDefault();
+            dismissInspector("escape");
+          }}
+          className={
+            inspectorSurface === "closed"
+              ? "hidden"
+              : inspectorSurface === "sheet"
+                ? "parley-dialog fixed inset-0 m-0 flex h-full max-h-none w-full max-w-none min-w-0 flex-col overflow-hidden rounded-none border-0 p-0"
+                : "static m-0 flex h-full max-h-[calc(100vh-2rem)] min-h-0 w-full max-w-none min-w-0 flex-col overflow-hidden rounded-panel border border-border-subtle bg-surface-panel p-0 text-text-primary"
+          }
+        >
+          <div className="flex shrink-0 flex-col gap-3 border-b border-border-subtle p-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2
+                id="diagram-inspector-heading"
+                className="text-section text-text-primary"
+              >
+                {inspectorTriggerLabel}
+              </h2>
+              <button
+                type="button"
+                onPointerDown={() => {
+                  suspendBlurCommitRef.current = true;
+                }}
+                onPointerUp={scheduleBlurSuppressionReset}
+                onPointerCancel={scheduleBlurSuppressionReset}
+                onClick={() =>
+                  dismissInspector(
+                    inspectorSurface === "sheet" ? "close-button" : "hide",
+                  )
+                }
+                aria-label={
+                  inspectorSurface === "sheet"
+                    ? inspectorCloseLabel
+                    : inspectorHideLabel
+                }
+                className="parley-button parley-button--secondary parley-button--auto shrink-0"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                <span>{inspectorSurface === "sheet" ? "Close" : "Hide"}</span>
+              </button>
+            </div>
+            <label htmlFor="diagram-inspector-panel" className="block">
+              <span className="parley-label">{inspectorPanelFieldLabel}</span>
+              <select
+                id="diagram-inspector-panel"
+                ref={inspectorSelectorRef}
+                className="parley-input mt-1 w-full min-w-0"
+                value={inspectorPanel}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (isInspectorPanel(value)) {
+                    handleInspectorPanelChange(value);
+                  }
+                }}
+              >
+                {inspectorPanelOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-          {/* All inspector panels stay mounted so an uncommitted Properties
-              label draft survives peeking at Comments, History or Decisions,
-              and the History list keeps its selection; inactive panels are
-              removed from display and tab order. */}
-          <div
-            className={
-              inspectorTab === "properties"
-                ? "flex min-h-0 min-w-0 flex-col"
-                : "hidden"
-            }
-          >
-            <DiagramProperties
-              selection={selection}
-              confirmedDocument={confirmedDocument}
-              locked={editingLocked}
-              headingRef={propertiesHeadingRef}
-              labelRef={propertyLabelRef}
-              onEdit={handlePropertyEdit}
-              onReturn={() => canvasRef.current?.focus()}
-              onDraftChange={handlePropertyDraftChange}
-            />
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3">
+            <div
+              className={
+                inspectorPanel === "properties"
+                  ? "flex min-w-0 flex-col"
+                  : "hidden"
+              }
+            >
+              <DiagramProperties
+                selection={selection}
+                confirmedDocument={confirmedDocument}
+                locked={editingLocked}
+                headingRef={propertiesHeadingRef}
+                labelRef={propertyLabelRef}
+                suspendBlurCommitRef={suspendBlurCommitRef}
+                onEdit={handlePropertyEdit}
+                onReturn={() => canvasRef.current?.focus()}
+                onDraftChange={handlePropertyDraftChange}
+              />
+            </div>
+            {auth.user ? (
+              <>
+                <div
+                  className={
+                    inspectorPanel === "comments"
+                      ? "flex min-w-0 flex-col"
+                      : "hidden"
+                  }
+                >
+                  <DiagramComments
+                    workspaceId={workspaceId}
+                    diagramId={diagramId}
+                    userId={auth.user.id}
+                    selection={selection}
+                    confirmedDocument={confirmedDocument}
+                    onSessionExpired={auth.expireSession}
+                  />
+                </div>
+                <div
+                  className={
+                    inspectorPanel === "history"
+                      ? "flex min-w-0 flex-col"
+                      : "hidden"
+                  }
+                >
+                  <DiagramHistory
+                    workspaceId={workspaceId}
+                    diagramId={diagramId}
+                    userId={auth.user.id}
+                    previewingRevisionId={previewRevision?.id ?? null}
+                    pendingOperationCount={live?.pendingCount ?? 0}
+                    recoveryUnconfirmedCount={
+                      live?.recoveryUnconfirmedCount ?? 0
+                    }
+                    propertyDraftDirty={propertyDraftDirty}
+                    headingRef={historyHeadingRef}
+                    onPreviewChange={handleHistoryPreviewChange}
+                    onSessionExpired={auth.expireSession}
+                  />
+                </div>
+                <div
+                  className={
+                    inspectorPanel === "decisions"
+                      ? "flex min-w-0 flex-col"
+                      : "hidden"
+                  }
+                >
+                  <DiagramDecisions
+                    workspaceId={workspaceId}
+                    diagramId={diagramId}
+                    userId={auth.user.id}
+                    visible={
+                      inspectorSurface !== "closed" &&
+                      inspectorPanel === "decisions"
+                    }
+                    previewingRevisionId={previewRevision?.id ?? null}
+                    headingRef={decisionsHeadingRef}
+                    onPreviewChange={handleDecisionsPreviewChange}
+                    onSessionExpired={auth.expireSession}
+                  />
+                </div>
+              </>
+            ) : null}
           </div>
-          {auth.user ? (
-            <>
-              <div
-                className={
-                  inspectorTab === "comments"
-                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
-                    : "hidden"
-                }
-              >
-                <DiagramComments
-                  workspaceId={workspaceId}
-                  diagramId={diagramId}
-                  userId={auth.user.id}
-                  selection={selection}
-                  confirmedDocument={confirmedDocument}
-                  onSessionExpired={auth.expireSession}
-                />
-              </div>
-              <div
-                className={
-                  inspectorTab === "history"
-                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
-                    : "hidden"
-                }
-              >
-                <DiagramHistory
-                  workspaceId={workspaceId}
-                  diagramId={diagramId}
-                  userId={auth.user.id}
-                  previewingRevisionId={previewRevision?.id ?? null}
-                  pendingOperationCount={live?.pendingCount ?? 0}
-                  recoveryUnconfirmedCount={live?.recoveryUnconfirmedCount ?? 0}
-                  propertyDraftDirty={propertyDraftDirty}
-                  onPreviewChange={handlePreviewChange}
-                  onSessionExpired={auth.expireSession}
-                />
-              </div>
-              <div
-                className={
-                  inspectorTab === "decisions"
-                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
-                    : "hidden"
-                }
-              >
-                <DiagramDecisions
-                  workspaceId={workspaceId}
-                  diagramId={diagramId}
-                  userId={auth.user.id}
-                  visible={inspectorTab === "decisions"}
-                  previewingRevisionId={previewRevision?.id ?? null}
-                  onPreviewChange={handlePreviewChange}
-                  onSessionExpired={auth.expireSession}
-                />
-              </div>
-            </>
-          ) : null}
-        </div>
+        </dialog>
       </div>
 
       <ConfirmDialog

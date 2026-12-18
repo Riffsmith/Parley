@@ -1,10 +1,13 @@
 import {
   Braces,
+  Component,
   Database,
+  Laptop,
   Network,
   Router,
   Server,
   Shield,
+  Split,
   Square,
   Circle,
   Type,
@@ -42,6 +45,18 @@ export const stencils = {
     defaultLabel: "Firewall",
     icon: Shield,
   },
+  client: {
+    name: "Client",
+    type: "client",
+    defaultLabel: "Client",
+    icon: Laptop,
+  },
+  "load-balancer": {
+    name: "Load balancer",
+    type: "load-balancer",
+    defaultLabel: "Load balancer",
+    icon: Split,
+  },
   server: {
     name: "Server",
     type: "server",
@@ -59,6 +74,12 @@ export const stencils = {
     type: "api-service",
     defaultLabel: "API service",
     icon: Braces,
+  },
+  component: {
+    name: "Component",
+    type: "component",
+    defaultLabel: "Component",
+    icon: Component,
   },
   rectangle: {
     name: "Rectangle",

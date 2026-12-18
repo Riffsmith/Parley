@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { AuthProvider, useAuth } from "./auth/AuthContext.tsx";
 import { SessionLoading } from "./components/SessionLoading.tsx";
 import { AppShell } from "./components/AppShell.tsx";
+import { usesEditorWorkspaceNavigation } from "./components/navigation.ts";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
@@ -55,6 +56,7 @@ function ProtectedApplication() {
         user={auth.user}
         onLogout={auth.logout}
         wide={route.kind === "diagram"}
+        showWorkspaceRail={!usesEditorWorkspaceNavigation(route.kind)}
       >
         {route.kind === "workspaces" ? <WorkspacesPage /> : null}
         {/* Key by route ids so a workspace or diagram change always mounts a

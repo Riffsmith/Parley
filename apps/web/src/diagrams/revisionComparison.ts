@@ -66,6 +66,9 @@ const NODE_TYPE_LABELS: Readonly<Record<string, string>> = {
   server: "Server",
   database: "Database",
   "api-service": "API service",
+  client: "Client",
+  "load-balancer": "Load balancer",
+  component: "Component",
 };
 
 const DEFAULT_COLOR_LABEL = "Default";

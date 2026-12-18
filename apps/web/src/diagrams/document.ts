@@ -47,6 +47,9 @@ const NODE_TYPES: ReadonlySet<string> = new Set([
   "server",
   "database",
   "api-service",
+  "client",
+  "load-balancer",
+  "component",
 ]);
 
 const SHAPE_VARIANTS: ReadonlySet<string> = new Set(["rectangle", "ellipse"]);

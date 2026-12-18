@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref, type RefObject } from "react";
 import { diagramLimits, type DiagramDocument } from "@parley/shared";
 import {
   CUSTOM_COLOR_SELECT_VALUE,
@@ -20,7 +20,7 @@ import {
 } from "./properties.ts";
 import {
   changePropertyText,
-  commitPropertyText,
+  commitPropertyTextOnBlur,
   createPropertyTextState,
   propertyLabelKey,
   syncPropertyText,
@@ -34,6 +34,7 @@ export function DiagramProperties({
   locked,
   headingRef,
   labelRef,
+  suspendBlurCommitRef,
   onEdit,
   onReturn,
   onDraftChange,
@@ -43,6 +44,7 @@ export function DiagramProperties({
   locked: boolean;
   headingRef: Ref<HTMLHeadingElement>;
   labelRef: Ref<HTMLTextAreaElement>;
+  suspendBlurCommitRef: RefObject<boolean>;
   onEdit: (target: PropertyTarget, edit: PropertyEdit) => boolean;
   onReturn: () => void;
   onDraftChange: (dirty: boolean) => void;
@@ -68,7 +70,7 @@ export function DiagramProperties({
   return (
     <aside
       aria-labelledby="diagram-properties-heading"
-      className="min-w-0 self-start rounded-panel border border-border-subtle bg-surface-panel p-3"
+      className="min-w-0"
       onKeyDown={keepDeletionInInspector}
     >
       <h2
@@ -92,6 +94,7 @@ export function DiagramProperties({
           confirmedLabel={confirmedLabel}
           locked={locked}
           labelRef={labelRef}
+          suspendBlurCommitRef={suspendBlurCommitRef}
           onEdit={onEdit}
           onDraftChange={onDraftChange}
         />
@@ -112,6 +115,7 @@ function PropertyFields({
   confirmedLabel,
   locked,
   labelRef,
+  suspendBlurCommitRef,
   onEdit,
   onDraftChange,
 }: {
@@ -119,6 +123,7 @@ function PropertyFields({
   confirmedLabel: string | null;
   locked: boolean;
   labelRef: Ref<HTMLTextAreaElement>;
+  suspendBlurCommitRef: RefObject<boolean>;
   onEdit: (target: PropertyTarget, edit: PropertyEdit) => boolean;
   onDraftChange: (dirty: boolean) => void;
 }) {
@@ -173,11 +178,11 @@ function PropertyFields({
     }
   }, [customOpen]);
 
-  function commitLabel(): void {
+  function commitLabel(suspended = false): void {
     if (locked) {
       return;
     }
-    const result = commitPropertyText(labelState);
+    const result = commitPropertyTextOnBlur(labelState, suspended);
     if (
       result.commit !== null &&
       update({ field: "label", value: result.commit })
@@ -272,7 +277,7 @@ function PropertyFields({
             const value = event.currentTarget.value;
             setLabelState((current) => changePropertyText(current, value));
           }}
-          onBlur={commitLabel}
+          onBlur={() => commitLabel(suspendBlurCommitRef.current)}
           onKeyDown={(event) => {
             if (propertyLabelKey(event.key, event.shiftKey) === "commit") {
               event.preventDefault();

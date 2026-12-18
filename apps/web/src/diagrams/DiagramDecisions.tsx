@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type Ref,
 } from "react";
 import { RefreshCw } from "lucide-react";
 import { decisionLimits, type DiagramRevisionDetail } from "@parley/shared";
@@ -47,6 +48,7 @@ export function DiagramDecisions({
   userId,
   visible,
   previewingRevisionId,
+  headingRef,
   onPreviewChange,
   onSessionExpired,
 }: {
@@ -55,6 +57,7 @@ export function DiagramDecisions({
   userId: string;
   visible: boolean;
   previewingRevisionId: string | null;
+  headingRef?: Ref<HTMLHeadingElement>;
   onPreviewChange: (revision: DiagramRevisionDetail | null) => void;
   onSessionExpired: (expectedUserId: string) => void;
 }) {
@@ -74,7 +77,6 @@ export function DiagramDecisions({
   const revisionsGuardRef = useRef(createDecisionsRequestGuard());
   const previewGuardRef = useRef(createDecisionsRequestGuard());
   const previewingRef = useRef<string | null>(previewingRevisionId);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const onPreviewChangeRef = useRef(onPreviewChange);
   const onSessionExpiredRef = useRef(onSessionExpired);
 
@@ -209,7 +211,8 @@ export function DiagramDecisions({
   ]);
 
   // Closing the overlay from the page clears `previewingRevisionId`; drop the
-  // stale preview request/error state and return focus to the Decisions panel.
+  // stale preview request/error state. Focus return is routed by the editor
+  // page so a hidden opener falls back to the selector or trigger instead.
   useEffect(() => {
     const previous = previewingRef.current;
     previewingRef.current = previewingRevisionId;
@@ -219,7 +222,6 @@ export function DiagramDecisions({
       state.preview?.revisionId === previous
     ) {
       dispatch({ type: "previewDismissed", scopeKey });
-      headingRef.current?.focus();
     }
   }, [previewingRevisionId, scopeKey, state.preview?.revisionId]);
 
@@ -514,7 +516,7 @@ export function DiagramDecisions({
     <aside
       aria-labelledby="diagram-decisions-heading"
       onKeyDown={keepDeletionInInspector}
-      className="flex min-h-0 max-h-[26rem] flex-col rounded-panel border border-border-subtle bg-surface-panel p-3 lg:max-h-none lg:flex-1"
+      className="flex min-w-0 flex-col"
     >
       <div className="flex items-center justify-between gap-2">
         <h2
@@ -539,7 +541,7 @@ export function DiagramDecisions({
         </button>
       </div>
 
-      <div className="mt-2 min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+      <div className="mt-2 space-y-3 pr-0.5">
         <form onSubmit={submitDecision} noValidate>
           <h3 className="text-helper font-semibold text-text-primary">
             Record a decision

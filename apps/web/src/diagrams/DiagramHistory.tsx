@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type Ref,
 } from "react";
 import { RefreshCw } from "lucide-react";
 import { revisionLimits, type DiagramRevisionDetail } from "@parley/shared";
@@ -54,6 +55,7 @@ export function DiagramHistory({
   pendingOperationCount,
   recoveryUnconfirmedCount,
   propertyDraftDirty,
+  headingRef,
   onPreviewChange,
   onSessionExpired,
 }: {
@@ -64,6 +66,7 @@ export function DiagramHistory({
   pendingOperationCount: number;
   recoveryUnconfirmedCount: number;
   propertyDraftDirty: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
   onPreviewChange: (revision: DiagramRevisionDetail | null) => void;
   onSessionExpired: (expectedUserId: string) => void;
 }) {
@@ -83,7 +86,6 @@ export function DiagramHistory({
   const compareGuardRef = useRef(createHistoryRequestGuard());
   const notifiedPreviewRef = useRef(0);
   const previewingRef = useRef<string | null>(previewingRevisionId);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const compareResultRef = useRef<HTMLDivElement>(null);
   const onPreviewChangeRef = useRef(onPreviewChange);
   const onSessionExpiredRef = useRef(onSessionExpired);
@@ -193,7 +195,8 @@ export function DiagramHistory({
   }, [state.preview, state.details]);
 
   // Closing the overlay from the page clears `previewingRevisionId`; drop the
-  // stale preview request/error state and return focus to the History panel.
+  // stale preview request/error state. Focus return is routed by the editor
+  // page so a hidden opener falls back to the selector or trigger instead.
   useEffect(() => {
     const previous = previewingRef.current;
     previewingRef.current = previewingRevisionId;
@@ -203,7 +206,6 @@ export function DiagramHistory({
       state.preview?.revisionId === previous
     ) {
       dispatch({ type: "previewDismissed", scopeKey });
-      headingRef.current?.focus();
     }
   }, [previewingRevisionId, scopeKey, state.preview?.revisionId]);
 
@@ -539,7 +541,7 @@ export function DiagramHistory({
     <aside
       aria-labelledby="diagram-history-heading"
       onKeyDown={keepDeletionInInspector}
-      className="flex min-h-0 max-h-[26rem] flex-col rounded-panel border border-border-subtle bg-surface-panel p-3 lg:max-h-none lg:flex-1"
+      className="flex min-w-0 flex-col"
     >
       <div className="flex items-center justify-between gap-2">
         <h2
@@ -564,7 +566,7 @@ export function DiagramHistory({
         </button>
       </div>
 
-      <div className="mt-2 min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+      <div className="mt-2 space-y-3 pr-0.5">
         <form onSubmit={submitRevision} noValidate>
           <label htmlFor="revision-name" className="parley-label text-helper">
             Save a named revision

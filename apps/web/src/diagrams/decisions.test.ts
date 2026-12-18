@@ -809,25 +809,29 @@ describe("decision actions never touch the live graph write path", () => {
     );
   });
 
-  it("editor exposes Decisions beside the other inspector tabs", () => {
+  it("editor exposes Decisions as an inspector destination", () => {
     const pageSource = readFileSync(
       fileURLToPath(new URL("../pages/DiagramEditorPage.tsx", import.meta.url)),
       "utf8",
     );
-    // One Decisions entry in the existing inspector tab group.
-    expect(pageSource).toMatch(/aria-pressed=\{inspectorTab === "decisions"\}/);
+    // Decisions is one destination of the single labeled Panel selector.
+    expect(pageSource).toContain('id="diagram-inspector-panel"');
     expect(pageSource).toContain("<DiagramDecisions");
+    expect(pageSource).not.toContain("aria-pressed");
     // The panel stays mounted like its siblings; it is hidden rather than
-    // unmounted when another tab is active, preserving drafts.
+    // unmounted when another panel is active, preserving drafts.
     expect(pageSource).toMatch(
-      /inspectorTab === "decisions"[\s\S]*?"flex min-h-0 min-w-0 flex-1 flex-col"[\s\S]*?"hidden"/,
+      /inspectorPanel === "decisions"\s*\?\s*"flex min-w-0 flex-col"\s*:\s*"hidden"/,
     );
-    // The selector data is fetched only while the tab is visible.
-    expect(pageSource).toContain('visible={inspectorTab === "decisions"}');
+    // The selector data is fetched only while the panel is visible and the
+    // inspector itself is open, including a narrow sheet.
+    expect(pageSource).toMatch(
+      /visible=\{\s*inspectorSurface !== "closed" &&\s*inspectorPanel === "decisions"\s*\}/,
+    );
     // Linked notes route through the shared page preview state exactly like
     // the History panel does.
     expect(pageSource).toMatch(
-      /previewingRevisionId=\{previewRevision\?\.id \?\? null\}[\s\S]*?onPreviewChange=\{handlePreviewChange\}/,
+      /previewingRevisionId=\{previewRevision\?\.id \?\? null\}[\s\S]*?onPreviewChange=\{handleDecisionsPreviewChange\}/,
     );
   });
 });

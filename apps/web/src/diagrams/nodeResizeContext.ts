@@ -7,6 +7,7 @@ import type { NodeGeometry } from "./nodeResize.ts";
  */
 export type NodeResizeContextValue = {
   canResize: boolean;
+  onResizeStart: (nodeId: string) => void;
   onResizeEnd: (nodeId: string, geometry: NodeGeometry) => void;
 };
 

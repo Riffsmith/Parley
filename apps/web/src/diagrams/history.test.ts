@@ -1034,15 +1034,18 @@ describe("revision actions never touch the live graph write path", () => {
     );
     expect(source).toContain("compareResultRef");
     expect(source).toContain('scrollIntoView({ block: "start" })');
-    // The desktop editor grid must be height-constrained so the History panel
-    // scrolls internally instead of extending the right sidebar down the page.
+    // The single inspector dialog owns the height-constrained scrolling body,
+    // so History scrolls internally instead of extending the page.
     const pageSource = readFileSync(
       fileURLToPath(new URL("../pages/DiagramEditorPage.tsx", import.meta.url)),
       "utf8",
     );
+    expect(pageSource).toContain("lg:min-h-0 lg:grid-rows-[minmax(0,1fr)]");
     expect(pageSource).toContain(
-      'className="mt-3 grid min-w-0 flex-1 gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_15rem] lg:grid-rows-[minmax(0,1fr)]"',
+      '"min-h-0 min-w-0 flex-1 overflow-y-auto p-3"',
     );
+    expect(pageSource).toContain('"grid-cols-[minmax(0,1fr)_320px]"');
+    expect(pageSource).not.toContain("inspectorTab");
   });
 
   it("revision API client uses only GET/POST revision routes", () => {
@@ -1060,15 +1063,14 @@ describe("revision actions never touch the live graph write path", () => {
       fileURLToPath(new URL("../pages/DiagramEditorPage.tsx", import.meta.url)),
       "utf8",
     );
-    // One History entry in the existing inspector tab group.
-    expect(pageSource).toMatch(/aria-pressed=\{inspectorTab === "history"\}/);
-    expect(pageSource).toContain(
-      ">\n              History\n            </button>",
-    );
+    // History is one destination of the single labeled Panel selector.
+    expect(pageSource).toContain('id="diagram-inspector-panel"');
+    expect(pageSource).toContain("inspectorPanelOptions.map");
+    expect(pageSource).not.toContain("aria-pressed");
     // All inspector panels stay mounted; History is hidden rather than
-    // unmounted when another tab is active, preserving draft/selection state.
+    // unmounted when another panel is active, preserving draft state.
     expect(pageSource).toMatch(
-      /inspectorTab === "history"[\s\S]*?"flex min-h-0 min-w-0 flex-1 flex-col"[\s\S]*?"hidden"/,
+      /inspectorPanel === "history"\s*\?\s*"flex min-w-0 flex-col"\s*:\s*"hidden"/,
     );
     expect(pageSource).toContain("<DiagramHistory");
     expect(pageSource).toContain("<DiagramComments");
