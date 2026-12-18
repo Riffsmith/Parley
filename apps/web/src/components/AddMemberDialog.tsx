@@ -12,6 +12,7 @@ import type { WorkspaceMember } from "@parley/shared";
 import { FormAlert } from "./FormAlert.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { TextField } from "./TextField.tsx";
+import { dialogFocusTarget } from "./dialogFocus.ts";
 import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 import { validateMemberEmail } from "../workspaces/validation.ts";
 
@@ -26,9 +27,11 @@ type DialogCloseReason = "dismiss" | "success" | null;
 export function AddMemberDialog({
   workspaceId,
   onAdded,
+  fallbackFocusRef,
 }: {
   workspaceId: string;
   onAdded: (member: WorkspaceMember) => void;
+  fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
   const { addMember } = useWorkspaces();
   const id = useId();
@@ -86,7 +89,12 @@ export function AddMemberDialog({
     setFormError(null);
 
     if (reason === "dismiss") {
-      queueMicrotask(() => returnFocusRef.current?.focus());
+      queueMicrotask(() => {
+        dialogFocusTarget(
+          returnFocusRef.current,
+          fallbackFocusRef?.current ?? null,
+        )?.focus();
+      });
     }
   }
 

@@ -2065,6 +2065,7 @@ export function DiagramEditorPage({
         title="Discard unconfirmed changes?"
         description="Changes that are not confirmed will be lost when you leave this diagram."
         confirmLabel="Discard and leave"
+        fallbackFocusRef={headingRef}
         onConfirm={handleConfirmExit}
         onCancel={() => {
           setConfirmExit(false);

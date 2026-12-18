@@ -12,6 +12,7 @@ import { diagramLimits, type DiagramDetail } from "@parley/shared";
 import { FormAlert } from "./FormAlert.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { TextField } from "./TextField.tsx";
+import { dialogFocusTarget } from "./dialogFocus.ts";
 import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 import { validateDiagramName } from "../workspaces/validation.ts";
 
@@ -25,9 +26,11 @@ type DialogCloseReason = "dismiss" | "success" | null;
 export function CreateDiagramDialog({
   workspaceId,
   onCreated,
+  fallbackFocusRef,
 }: {
   workspaceId: string;
   onCreated: (diagram: DiagramDetail) => void;
+  fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
   const { createDiagram } = useWorkspaces();
   const id = useId();
@@ -85,7 +88,12 @@ export function CreateDiagramDialog({
     setFormError(null);
 
     if (reason === "dismiss") {
-      queueMicrotask(() => returnFocusRef.current?.focus());
+      queueMicrotask(() => {
+        dialogFocusTarget(
+          returnFocusRef.current,
+          fallbackFocusRef?.current ?? null,
+        )?.focus();
+      });
     }
   }
 

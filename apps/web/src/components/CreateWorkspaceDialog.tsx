@@ -12,6 +12,7 @@ import { workspaceLimits, type WorkspaceSummary } from "@parley/shared";
 import { FormAlert } from "./FormAlert.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { TextField } from "./TextField.tsx";
+import { dialogFocusTarget } from "./dialogFocus.ts";
 import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 import { validateWorkspaceName } from "../workspaces/validation.ts";
 
@@ -20,9 +21,11 @@ type DialogCloseReason = "dismiss" | "success" | null;
 export function CreateWorkspaceDialog({
   variant = "primary",
   onCreated,
+  fallbackFocusRef,
 }: {
   variant?: "primary" | "secondary";
   onCreated: (workspace: WorkspaceSummary) => void;
+  fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
   const { createWorkspace } = useWorkspaces();
   const id = useId();
@@ -80,7 +83,12 @@ export function CreateWorkspaceDialog({
     setFormError(null);
 
     if (reason === "dismiss") {
-      queueMicrotask(() => returnFocusRef.current?.focus());
+      queueMicrotask(() => {
+        dialogFocusTarget(
+          returnFocusRef.current,
+          fallbackFocusRef?.current ?? null,
+        )?.focus();
+      });
     }
   }
 

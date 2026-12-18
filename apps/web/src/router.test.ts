@@ -1,5 +1,22 @@
-import { describe, expect, test } from "vitest";
-import { getSafeReturnPath, matchRoute } from "./router.tsx";
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  getSafeReturnPath,
+  Link,
+  matchRoute,
+  RouterProvider,
+} from "./router.tsx";
+
+const routerSource = readFileSync(
+  new URL("./router.tsx", import.meta.url),
+  "utf8",
+);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const DIAGRAM_ID = "22222222-2222-4222-8222-222222222222";
@@ -57,6 +74,45 @@ describe("route matching", () => {
     ).toBe("not-found");
     expect(matchRoute("/workspaces//diagrams/x").kind).toBe("not-found");
     expect(matchRoute("/workspaces/x/%2Fy").kind).toBe("not-found");
+  });
+});
+
+describe("link accessibility and native behavior", () => {
+  test("forwards aria-current to the native anchor only when provided", () => {
+    vi.stubGlobal("window", {
+      location: { pathname: "/workspaces", search: "" },
+    });
+    const markup = renderToStaticMarkup(
+      createElement(
+        RouterProvider,
+        null,
+        createElement(Link, {
+          to: "/workspaces",
+          "aria-current": "page",
+          children: "All workspaces",
+        }),
+        createElement(Link, {
+          to: "/workspaces/abc",
+          children: "Workspace",
+        }),
+      ),
+    );
+
+    expect(markup).toMatch(
+      /<a href="\/workspaces"[^>]*aria-current="page"[^>]*>All workspaces<\/a>/,
+    );
+    expect(markup).toMatch(/<a href="\/workspaces\/abc"[^>]*>Workspace<\/a>/);
+    expect(markup.match(/aria-current="page"/g) ?? []).toHaveLength(1);
+  });
+
+  test("keeps native modifier-click and router behavior unchanged", () => {
+    expect(routerSource).toContain("event.defaultPrevented");
+    expect(routerSource).toContain("event.button !== 0");
+    expect(routerSource).toContain("event.metaKey");
+    expect(routerSource).toContain("event.ctrlKey");
+    expect(routerSource).toContain("event.shiftKey");
+    expect(routerSource).toContain("event.altKey");
+    expect(routerSource).toContain("aria-current={ariaCurrent}");
   });
 });
 

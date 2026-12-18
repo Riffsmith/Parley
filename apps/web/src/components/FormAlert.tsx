@@ -14,7 +14,7 @@ export function FormAlert({
     >
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">
-        <p>{message}</p>
+        <p className="break-words">{message}</p>
         {retryAction ? (
           <button
             type="button"

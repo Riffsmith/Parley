@@ -9,8 +9,6 @@ import type { AuthUser } from "@parley/shared";
 import type { AuthActionResult } from "../auth/AuthContext.tsx";
 import { FormAlert } from "./FormAlert.tsx";
 import { Spinner } from "./Spinner.tsx";
-import { CreateWorkspaceDialog } from "./CreateWorkspaceDialog.tsx";
-import { WorkspaceNavigationList } from "./WorkspaceNavigationList.tsx";
 import { EditorDisclosure } from "./EditorDisclosure.tsx";
 import { Link, useRouter } from "../router.tsx";
 
@@ -74,11 +72,14 @@ export function EditorAccount({
 }: {
   user: AuthUser;
   logout: ReturnType<typeof useLogout>;
-  onPointerDown: PointerEventHandler<HTMLElement>;
+  onPointerDown?: PointerEventHandler<HTMLElement>;
 }) {
   const { handleLogout, loggingOut, logoutError } = logout;
   return (
-    <EditorDisclosure label="Account" onPointerDown={onPointerDown}>
+    <EditorDisclosure
+      label="Account"
+      {...(onPointerDown ? { onPointerDown } : {})}
+    >
       <p className="break-words font-medium">{user.displayName}</p>
       <p className="mb-2 break-all text-helper text-text-secondary">
         {user.email}
@@ -105,12 +106,13 @@ export function AppShell({
   onLogout: () => Promise<AuthActionResult>;
   children: ReactNode;
 }) {
-  const { navigate } = useRouter();
-  const { handleLogout, loggingOut, logoutError } = useLogout(onLogout);
+  const { route } = useRouter();
+  const logout = useLogout(onLogout);
+  const isIndex = route.kind === "workspaces";
 
   return (
     <div className="min-h-screen bg-surface-app">
-      <header className="h-14 border-b border-border-subtle bg-surface-panel">
+      <header className="relative z-20 h-14 border-b border-border-subtle bg-surface-panel">
         <div className="flex h-full items-center justify-between gap-4 px-4 sm:px-6">
           <Link to="/workspaces" className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-control bg-accent-soft text-accent">
@@ -121,60 +123,32 @@ export function AppShell({
             </span>
           </Link>
 
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="text-right">
-              <p className="text-body font-medium text-text-primary">
-                {user.displayName}
-              </p>
-              <p className="hidden text-helper text-text-secondary sm:block">
-                {user.email}
-              </p>
-            </div>
-            <LogoutButton onClick={handleLogout} pending={loggingOut} />
+          <div className="relative">
+            <EditorAccount user={user} logout={logout} />
           </div>
         </div>
       </header>
 
-      {logoutError ? (
-        <div className="border-b border-border-subtle bg-surface-panel px-4 py-3 sm:px-6">
-          <div className="mx-auto max-w-[1120px]">
-            <FormAlert
-              message={logoutError}
-              retryAction={() => void handleLogout()}
-            />
-          </div>
-        </div>
-      ) : null}
+      <div className="lg:grid lg:min-h-[calc(100vh-56px)] lg:grid-cols-[160px_minmax(0,1fr)]">
+        <nav
+          aria-label="Workspace navigation"
+          className="border-b border-border-subtle bg-surface-panel px-4 py-2 lg:border-b-0 lg:border-r lg:px-3 lg:py-5"
+        >
+          <Link
+            to="/workspaces"
+            aria-current={isIndex ? "page" : undefined}
+            className={`inline-flex min-h-11 items-center rounded-control px-3 text-body lg:flex lg:w-full ${
+              isIndex
+                ? "bg-accent-soft font-medium text-accent"
+                : "text-text-secondary hover:bg-surface-muted hover:text-text-primary"
+            }`}
+          >
+            All workspaces
+          </Link>
+        </nav>
 
-      <div className="flex flex-col lg:grid lg:min-h-[calc(100vh-56px)] lg:grid-cols-[224px_minmax(0,1fr)]">
-        <aside className="border-b border-border-subtle bg-surface-panel lg:w-56 lg:border-b-0 lg:border-r">
-          <div className="p-4 lg:px-3 lg:py-5">
-            <div className="flex items-center justify-between gap-3 px-1 lg:block">
-              <div>
-                <p className="text-body font-semibold text-text-primary">
-                  Workspaces
-                </p>
-                <p className="mt-0.5 text-helper text-text-secondary">
-                  Technical review spaces
-                </p>
-              </div>
-            </div>
-
-            <WorkspaceNavigationList />
-
-            <div className="mt-4 px-1">
-              <CreateWorkspaceDialog
-                variant="secondary"
-                onCreated={(workspace) =>
-                  navigate(`/workspaces/${workspace.id}`)
-                }
-              />
-            </div>
-          </div>
-        </aside>
-
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8">
-          <div className="mx-auto w-full max-w-[960px]">{children}</div>
+        <main className="min-w-0 flex-1 px-5 py-6 sm:px-8 sm:py-8">
+          <div className="w-full max-w-[1040px]">{children}</div>
         </main>
       </div>
     </div>

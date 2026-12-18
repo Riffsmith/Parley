@@ -37,7 +37,9 @@ export function TextField({
   const [showPassword, setShowPassword] = useState(false);
   const isPassword = type === "password";
   const resolvedType = isPassword && showPassword ? "text" : type;
-  const helperId = helper ? `${id}-helper` : undefined;
+  // Only describe the field by messages that are actually rendered. The
+  // helper paragraph is hidden while an error is shown.
+  const helperId = helper && !error ? `${id}-helper` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy =
     [errorId, helperId].filter(Boolean).join(" ") || undefined;
@@ -83,11 +85,14 @@ export function TextField({
         ) : null}
       </div>
       {error ? (
-        <p id={errorId} className="mt-1 text-helper text-danger">
+        <p id={errorId} className="mt-1 break-words text-helper text-danger">
           {error}
         </p>
       ) : helper ? (
-        <p id={helperId} className="mt-1 text-helper text-text-secondary">
+        <p
+          id={helperId}
+          className="mt-1 break-words text-helper text-text-secondary"
+        >
           {helper}
         </p>
       ) : null}

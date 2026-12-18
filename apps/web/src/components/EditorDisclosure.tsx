@@ -36,7 +36,7 @@ export function EditorDisclosure({
         {label}
       </summary>
       <div
-        className={`absolute right-0 z-10 max-h-56 w-[min(15rem,calc(100vw-3rem))] max-w-full overflow-auto rounded-control border border-border-subtle bg-surface-panel p-3 text-body shadow-lg ${above ? "bottom-full mb-1" : "top-full mt-1"}`}
+        className={`absolute right-0 z-10 max-h-56 w-[min(15rem,calc(100vw-3rem))] overflow-auto rounded-control border border-border-subtle bg-surface-panel p-3 text-body shadow-lg ${above ? "bottom-full mb-1" : "top-full mt-1"}`}
       >
         {children}
       </div>

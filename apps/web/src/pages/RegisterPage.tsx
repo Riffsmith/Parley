@@ -90,7 +90,7 @@ export function RegisterPage({
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="Set up access to collaborative network and architecture reviews."
+      subtitle="Set up access to network and architecture reviews."
       footer={
         <>
           Already have an account?{" "}

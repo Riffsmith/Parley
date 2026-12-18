@@ -124,16 +124,24 @@ describe("editor-only workspace navigation policy", () => {
 });
 
 describe("editor-only shell wiring", () => {
-  test("only non-editor protected routes mount the existing masthead and rail", () => {
+  test("only non-editor protected routes mount the browsing shell", () => {
     expect(appSource).toMatch(
       /route.kind === "diagram" \? \([\s\S]*?<DiagramEditorPage[\s\S]*?\) : \(\s*<AppShell/,
     );
     expect(appSource).toContain("<WorkspacesPage />");
     expect(appSource).toContain("<WorkspaceDetailPage");
-    expect(shellSource).toContain('<header className="h-14');
-    expect(shellSource).toContain("lg:grid-cols-[224px_minmax(0,1fr)]");
-    // The dashboard rail and overlay share one list implementation.
-    expect(shellSource).toContain("<WorkspaceNavigationList />");
+    expect(shellSource).toContain('<header className="relative z-20 h-14');
+    expect(shellSource).toContain("lg:grid-cols-[160px_minmax(0,1fr)]");
+    expect(shellSource).toContain("max-w-[1040px]");
+    expect(shellSource).toContain("All workspaces");
+    expect(shellSource).toContain(
+      'aria-current={isIndex ? "page" : undefined}',
+    );
+    expect(shellSource).toContain("<EditorAccount");
+    // The browsing rail no longer repeats the workspace roster or creation
+    // action; the editor overlay/sheet keeps the shared list implementation.
+    expect(shellSource).not.toContain("WorkspaceNavigationList");
+    expect(shellSource).not.toContain("CreateWorkspaceDialog");
     expect(listSource).toContain('to="/workspaces"');
     expect(listSource).toContain(
       'aria-current={isCurrent ? "page" : undefined}',
@@ -178,6 +186,9 @@ describe("editor-only shell wiring", () => {
     expect(navigationSource).toContain("<span>Close</span>");
     expect(navigationSource).toContain('className="parley-dialog fixed');
     expect(navigationSource).toContain("overflow-y-auto");
+    // The narrow sheet list leaves room for visible focus outlines inside
+    // the scroll container at its edges.
+    expect(navigationSource).toContain("min-h-0 flex-1 overflow-y-auto p-1");
     expect(createWorkspaceSource).toContain("New workspace");
     expect(navigationSource).toContain("WorkspaceNavigationList");
     expect(navigationSource).toContain("CreateWorkspaceDialog");

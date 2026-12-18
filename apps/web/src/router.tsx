@@ -260,11 +260,13 @@ export function Link({
   children,
   className,
   query,
+  "aria-current": ariaCurrent,
 }: {
   to: RoutePath;
   children: ReactNode;
   className?: string | undefined;
   query?: Record<string, string> | undefined;
+  "aria-current"?: "page" | undefined;
 }) {
   const { navigate } = useRouter();
   const location = buildLocation(to, query);
@@ -289,6 +291,7 @@ export function Link({
       href={`${location.pathname}${location.search}`}
       onClick={handleClick}
       className={className}
+      aria-current={ariaCurrent}
     >
       {children}
     </a>

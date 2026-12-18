@@ -386,7 +386,7 @@ export function EditorWorkspaceNavigation({
             </button>
           </div>
           <div className="mt-4 flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto p-1">
               <WorkspaceNavigationList
                 variant="overlay"
                 currentWorkspaceId={currentWorkspaceId}

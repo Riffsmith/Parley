@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { dialogFocusTarget } from "./dialogFocus.ts";
 
 /**
  * Small controlled confirmation dialog built on the native dialog element, so
@@ -13,6 +14,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   onConfirm,
   onCancel,
+  fallbackFocusRef,
 }: {
   open: boolean;
   title: string;
@@ -21,6 +23,7 @@ export function ConfirmDialog({
   cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
+  fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
   const id = useId();
   const titleId = `confirm-title-${id}`;
@@ -43,7 +46,10 @@ export function ConfirmDialog({
       window.requestAnimationFrame(() => confirmRef.current?.focus());
     } else if (!open && dialog.open) {
       dialog.close();
-      returnFocusRef.current?.focus();
+      dialogFocusTarget(
+        returnFocusRef.current,
+        fallbackFocusRef?.current ?? null,
+      )?.focus();
     }
   }, [open]);
 
