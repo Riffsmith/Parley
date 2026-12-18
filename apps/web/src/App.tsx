@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { AuthProvider, useAuth } from "./auth/AuthContext.tsx";
 import { SessionLoading } from "./components/SessionLoading.tsx";
 import { AppShell } from "./components/AppShell.tsx";
-import { usesEditorWorkspaceNavigation } from "./components/navigation.ts";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
@@ -52,29 +51,25 @@ function ProtectedApplication() {
       userId={auth.user.id}
       onSessionExpired={auth.expireSession}
     >
-      <AppShell
-        user={auth.user}
-        onLogout={auth.logout}
-        wide={route.kind === "diagram"}
-        showWorkspaceRail={!usesEditorWorkspaceNavigation(route.kind)}
-      >
-        {route.kind === "workspaces" ? <WorkspacesPage /> : null}
-        {/* Key by route ids so a workspace or diagram change always mounts a
-            fresh page instead of reusing stale section state. */}
-        {route.kind === "workspace" ? (
-          <WorkspaceDetailPage
-            key={route.workspaceId}
-            workspaceId={route.workspaceId}
-          />
-        ) : null}
-        {route.kind === "diagram" ? (
+      {route.kind === "diagram" ? (
+        <main className="flex min-h-screen min-w-0 flex-col bg-surface-app px-4 py-3 sm:px-6 lg:h-screen">
           <DiagramEditorPage
             key={`${route.workspaceId}/${route.diagramId}`}
             workspaceId={route.workspaceId}
             diagramId={route.diagramId}
           />
-        ) : null}
-      </AppShell>
+        </main>
+      ) : (
+        <AppShell user={auth.user} onLogout={auth.logout}>
+          {route.kind === "workspaces" ? <WorkspacesPage /> : null}
+          {route.kind === "workspace" ? (
+            <WorkspaceDetailPage
+              key={route.workspaceId}
+              workspaceId={route.workspaceId}
+            />
+          ) : null}
+        </AppShell>
+      )}
     </WorkspaceProvider>
   );
 }

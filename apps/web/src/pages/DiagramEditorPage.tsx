@@ -30,6 +30,8 @@ import {
 } from "@parley/shared";
 import type { ApiError } from "../api/client.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
+import { EditorAccount, useLogout } from "../components/AppShell.tsx";
+import { EditorDisclosure } from "../components/EditorDisclosure.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { EditorWorkspaceNavigation } from "../components/EditorWorkspaceNavigation.tsx";
 import { FormAlert } from "../components/FormAlert.tsx";
@@ -38,6 +40,7 @@ import {
   PresenceCursors,
   presenceColor,
 } from "../diagrams/DiagramPresence.tsx";
+import { formatCommentTimestamp } from "../diagrams/comments.ts";
 import { DiagramComments } from "../diagrams/DiagramComments.tsx";
 import { DiagramDecisions } from "../diagrams/DiagramDecisions.tsx";
 import { DiagramHistory } from "../diagrams/DiagramHistory.tsx";
@@ -99,7 +102,6 @@ import {
 import { useRouter, matchRoute, type RoutePath } from "../router.tsx";
 import {
   diagramErrorMessage,
-  formatWorkspaceUpdatedAt,
   isRetryableError,
   workspaceErrorMessage,
 } from "../workspaces/presentation.ts";
@@ -200,9 +202,11 @@ export function DiagramEditorPage({
   diagramId: string;
 }) {
   const auth = useAuth();
+  const logout = useLogout(auth.logout);
   const { navigate, route, setNavigationGuard } = useRouter();
   const { getWorkspace, getDiagram } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const documentDisclosuresRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const navigationOverlayHostRef = useRef<HTMLDivElement>(null);
   const propertiesHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -1136,9 +1140,9 @@ export function DiagramEditorPage({
   function requestDeletion(
     nodeIds: Iterable<string>,
     edgeIds: Iterable<string>,
-  ): void {
+  ): number {
     if (!canEdit || !controllerRef.current) {
-      return;
+      return 0;
     }
     const intents = deletionIntents(
       flowDraft.nodes,
@@ -1146,12 +1150,10 @@ export function DiagramEditorPage({
       new Set(nodeIds),
       new Set(edgeIds),
     );
-    if (intents.length > 0) {
-      controllerRef.current.enqueueAll(intents);
-    }
+    return controllerRef.current.enqueueAll(intents);
   }
 
-  function handleDeleteSelected(): void {
+  function handleDeleteSelected(event: MouseEvent<HTMLButtonElement>): void {
     const nodeIds = new Set(
       nodes.filter((node) => node.selected).map((node) => node.id),
     );
@@ -1161,7 +1163,10 @@ export function DiagramEditorPage({
     if (nodeIds.size === 0 && edgeIds.size === 0) {
       return;
     }
-    requestDeletion(nodeIds, edgeIds);
+    const enqueued = requestDeletion(nodeIds, edgeIds);
+    if (enqueued > 0 && event.detail === 0) {
+      canvasRef.current?.focus({ preventScroll: true });
+    }
   }
 
   async function handleBeforeDelete({
@@ -1334,6 +1339,11 @@ export function DiagramEditorPage({
   const handlePreviewChange = useCallback(
     (opener: InspectorPanel, revision: DiagramRevisionDetail | null) => {
       if (revision !== null) {
+        documentDisclosuresRef.current
+          ?.querySelectorAll<HTMLDetailsElement>("details[open]")
+          .forEach((disclosure) => {
+            disclosure.open = false;
+          });
         previewOpenerRef.current = opener;
         if (inspectorSurfaceRef.current === "sheet") {
           suspendBlurCommitRef.current = true;
@@ -1404,6 +1414,23 @@ export function DiagramEditorPage({
     </a>
   );
 
+  const protectPropertyDraft = () => {
+    suspendBlurCommitRef.current = true;
+  };
+  const account = auth.user ? (
+    <EditorAccount
+      user={auth.user}
+      logout={logout}
+      onPointerDown={protectPropertyDraft}
+    />
+  ) : null;
+  const fallbackBar = (
+    <header className="relative z-30 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
+      {backToWorkspaces}
+      {account}
+    </header>
+  );
+
   if (live?.sessionExpired) {
     return null;
   }
@@ -1411,7 +1438,7 @@ export function DiagramEditorPage({
   if (loadState.status === "loading") {
     return (
       <section>
-        {backToWorkspaces}
+        {fallbackBar}
         <div
           className="mt-8 flex items-center gap-3 text-body text-text-secondary"
           role="status"
@@ -1434,7 +1461,7 @@ export function DiagramEditorPage({
         : workspaceErrorMessage(loadState.error);
     return (
       <section aria-labelledby="diagram-heading">
-        {backToWorkspaces}
+        {fallbackBar}
         <div className="mt-8">
           <h1
             id="diagram-heading"
@@ -1495,83 +1522,86 @@ export function DiagramEditorPage({
       aria-labelledby="diagram-editor-heading"
       className="flex min-h-[70vh] flex-col lg:h-full lg:min-h-0"
     >
-      <div className="flex flex-col gap-3 border-b border-border-subtle pb-4 xl:flex-row xl:items-start xl:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <EditorWorkspaceNavigation
-              currentWorkspaceId={workspaceId}
-              overlayHostRef={navigationOverlayHostRef}
-              previewOpen={previewRevision !== null}
-              sheetBlocked={inspectorSurface === "sheet"}
-              onNavigate={requestExit}
-            />
-            <a
-              href={`/workspaces/${workspaceId}`}
-              onClick={handleBackClick}
-              className="inline-flex items-center gap-2 text-body text-text-secondary hover:text-text-primary"
+      <header className="relative z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border-subtle pb-2">
+        <EditorWorkspaceNavigation
+          currentWorkspaceId={workspaceId}
+          overlayHostRef={navigationOverlayHostRef}
+          previewOpen={previewRevision !== null}
+          sheetBlocked={inspectorSurface === "sheet"}
+          onNavigate={requestExit}
+        />
+        <a
+          href={`/workspaces/${workspaceId}`}
+          onClick={handleBackClick}
+          className="inline-flex min-w-0 max-w-full items-center gap-2 text-body text-text-secondary hover:text-text-primary xl:max-w-56"
+        >
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="break-all">Back to {workspace.name}</span>
+        </a>
+        <h1
+          id="diagram-editor-heading"
+          ref={headingRef}
+          tabIndex={-1}
+          className="min-w-0 basis-full break-words text-section text-text-primary xl:min-w-32 xl:flex-1 xl:truncate"
+        >
+          {diagramName}
+        </h1>
+        <div
+          data-editor-live-status
+          className="flex basis-full flex-wrap items-center gap-2 border-t border-border-subtle pt-1.5 xl:basis-auto xl:border-0 xl:pt-0"
+        >
+          <p
+            id="diagram-live-status"
+            role="status"
+            aria-live="polite"
+            aria-busy={status.kind === "connecting" || status.kind === "saving"}
+            className={`text-helper font-medium ${statusClass}`}
+          >
+            {status.text}
+          </p>
+          {status.action !== null ? (
+            <button
+              type="button"
+              onClick={handleStatusAction}
+              className="parley-button parley-button--secondary parley-button--auto"
             >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span className="break-words">Back to {workspace.name}</span>
-            </a>
-          </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1
-              id="diagram-editor-heading"
-              ref={headingRef}
-              tabIndex={-1}
-              className="min-w-0 break-words text-section text-text-primary"
-            >
-              {diagramName}
-            </h1>
-            <p className="text-helper text-text-secondary">
-              Version {live?.confirmedVersion ?? "…"}
-              {diagramUpdatedAt
-                ? ` · Updated ${formatWorkspaceUpdatedAt(diagramUpdatedAt)}`
-                : ""}
-            </p>
-          </div>
+              {status.action === "resync" ? "Resync" : "Retry"}
+            </button>
+          ) : null}
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          ref={documentDisclosuresRef}
+          inert={previewRevision !== null}
+          className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-1"
+        >
+          <EditorDisclosure
+            label="Document details"
+            onPointerDown={protectPropertyDraft}
+          >
+            <p className="break-words font-semibold">{diagramName}</p>
+            <p className="mt-1 text-helper text-text-secondary">
+              Confirmed version {live?.confirmedVersion ?? "…"}
+            </p>
+            {diagramUpdatedAt ? (
+              <p className="text-helper text-text-secondary">
+                Updated{" "}
+                <time dateTime={diagramUpdatedAt}>
+                  {formatCommentTimestamp(diagramUpdatedAt) ||
+                    "Date unavailable"}
+                </time>
+              </p>
+            ) : null}
+          </EditorDisclosure>
           {auth.user ? (
             <ParticipantList
               participants={participants}
               userId={auth.user.id}
+              onPointerDown={protectPropertyDraft}
             />
           ) : null}
-          <button
-            type="button"
-            onClick={handleDeleteSelected}
-            disabled={editingLocked || selection.kind === "none"}
-            className="parley-button parley-button--secondary parley-button--auto"
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-            <span>Delete selected</span>
-          </button>
-          <div className="flex items-center gap-2">
-            <p
-              id="diagram-live-status"
-              role="status"
-              aria-live="polite"
-              aria-busy={
-                status.kind === "connecting" || status.kind === "saving"
-              }
-              className={`text-helper font-medium ${statusClass}`}
-            >
-              {status.text}
-            </p>
-            {status.action !== null ? (
-              <button
-                type="button"
-                onClick={handleStatusAction}
-                className="parley-button parley-button--secondary parley-button--auto"
-              >
-                {status.action === "resync" ? "Resync" : "Retry"}
-              </button>
-            ) : null}
-          </div>
+          {account}
         </div>
-      </div>
+      </header>
 
       {showBanner ? (
         <div
@@ -1680,7 +1710,9 @@ export function DiagramEditorPage({
                 !flow?.viewportInitialized ||
                 event.pointerType === "touch" ||
                 !(event.target instanceof Element) ||
-                event.target.closest(".react-flow__controls")
+                event.target.closest(
+                  ".react-flow__controls, [data-canvas-tools]",
+                )
               ) {
                 return;
               }
@@ -1778,15 +1810,39 @@ export function DiagramEditorPage({
                 />
               </div>
             ) : null}
+            {previewRevision === null ? (
+              <div
+                data-canvas-tools
+                className="pointer-events-none absolute right-2 bottom-6 left-12 z-[5] flex flex-wrap items-center justify-end gap-2"
+              >
+                {canEdit && selection.kind !== "none" ? (
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    className="pointer-events-auto parley-button parley-button--secondary parley-button--auto"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Delete selected</span>
+                  </button>
+                ) : null}
+                <EditorDisclosure
+                  label="Canvas help"
+                  above
+                  onPointerDown={protectPropertyDraft}
+                >
+                  <p>
+                    Drag to move or drag a node corner to resize. Drag from a
+                    node handle to connect. Select an element and press Delete
+                    to remove it or F2 to edit its properties.
+                  </p>
+                </EditorDisclosure>
+              </div>
+            ) : null}
           </div>
 
-          <p
-            id="diagram-canvas-help"
-            className="mt-2 text-helper text-text-secondary"
-          >
-            Drag to move or drag a node corner to resize. Drag from a node
-            handle to connect. Select an element and press Delete to remove it
-            or F2 to edit its properties.
+          <p id="diagram-canvas-help" className="sr-only">
+            Select an element and press F2 for properties or Delete to remove
+            it. Open Canvas help for editing gestures.
           </p>
         </div>
 

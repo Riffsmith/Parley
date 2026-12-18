@@ -1,5 +1,3 @@
-import type { RouteMatch } from "../router.tsx";
-
 /**
  * Editor workspace navigation is deliberately transient: it is not a stored
  * preference, so every diagram entry and reload starts with it closed. Only
@@ -14,12 +12,6 @@ export type EditorNavigationCloseReason =
 export const workspaceNavigationTriggerLabel = "Workspaces";
 export const workspaceNavigationPanelLabel = "Workspace navigation";
 export const workspaceNavigationCloseLabel = "Close workspace navigation";
-
-export function usesEditorWorkspaceNavigation(
-  routeKind: RouteMatch["kind"],
-): boolean {
-  return routeKind === "diagram";
-}
 
 export function initialEditorNavigationOpen(): boolean {
   return false;

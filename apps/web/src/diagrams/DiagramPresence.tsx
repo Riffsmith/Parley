@@ -1,4 +1,6 @@
 import { useViewport } from "@xyflow/react";
+import type { PointerEventHandler } from "react";
+import { EditorDisclosure } from "../components/EditorDisclosure.tsx";
 import type { Participant } from "@parley/shared";
 
 const presenceColors = ["#1d5fa7", "#963b72", "#206b53", "#925018", "#6444a5"];
@@ -14,36 +16,44 @@ export function presenceColor(userId: string): string {
 export function ParticipantList({
   participants,
   userId,
+  onPointerDown,
 }: {
   participants: readonly Participant[];
   userId: string;
+  onPointerDown: PointerEventHandler<HTMLElement>;
 }) {
   const accounts = new Map(
     participants.map((participant) => [participant.userId, participant]),
   );
-  if (accounts.size === 0) {
-    return null;
-  }
   return (
-    <ul
-      aria-label="Connected participants"
-      className="flex max-h-16 max-w-full flex-wrap items-center gap-x-3 gap-y-1 overflow-auto text-helper text-text-secondary"
+    <EditorDisclosure
+      label={`People (${accounts.size})`}
+      onPointerDown={onPointerDown}
     >
-      {[...accounts.values()].map((participant) => (
-        <li
-          key={participant.userId}
-          className="flex min-w-0 items-center gap-1.5"
+      {accounts.size === 0 ? (
+        <p>No connected participants.</p>
+      ) : (
+        <ul
+          aria-label="Connected participants"
+          className="flex max-h-16 max-w-full flex-wrap items-center gap-x-3 gap-y-1 overflow-auto text-helper text-text-secondary"
         >
-          <span
-            aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: presenceColor(participant.userId) }}
-          />
-          <bdi className="break-all">{participant.displayName}</bdi>
-          {participant.userId === userId ? <span>(you)</span> : null}
-        </li>
-      ))}
-    </ul>
+          {[...accounts.values()].map((participant) => (
+            <li
+              key={participant.userId}
+              className="flex min-w-0 items-center gap-1.5"
+            >
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: presenceColor(participant.userId) }}
+              />
+              <bdi className="break-all">{participant.displayName}</bdi>
+              {participant.userId === userId ? <span>(you)</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </EditorDisclosure>
   );
 }
 

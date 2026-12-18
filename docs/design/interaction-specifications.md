@@ -81,7 +81,7 @@ Offline editing and durable offline queues are outside scope. Do not silently dr
 
 ## Keyboard and accessibility
 
-Use native form semantics, labels and headings. Tab order follows top navigation → toolbar → canvas → inspector → status controls; provide a Skip to canvas/inspector mechanism. Enter/Space activates controls. Escape cancels transient tools/dialogs and returns focus. Delete is disabled as a shortcut while an input, textarea or editable field owns focus. Accessible primitives must handle dialog focus and keyboard tabs/menus. Keep visible focus, readable status text and reduced motion. Basic keyboard canvas access and form-based edits belong to UI quality; an advanced alternative workspace representation remains future scope.
+Use native form semantics, labels and headings. The editor tab order starts with document navigation, status actions and document disclosures, then continues through the toolbar, canvas controls and Inspector. Enter/Space activates controls. Escape cancels transient tools/dialogs and returns focus. Delete is disabled as a shortcut while an input, textarea or editable field owns focus. Accessible primitives must handle dialog focus and keyboard tabs/menus. Keep visible focus, readable status text and reduced motion. Basic keyboard canvas access and form-based edits belong to UI quality; an advanced alternative workspace representation remains future scope.
 
 ## Owner-assisted verification
 
@@ -93,4 +93,10 @@ Later assignments should request only relevant evidence: authentication form val
 
 ### Live presence
 
-The editor header shows connected display names and identifies the current account with “you”. Remote cursor labels and colored node outlines or edge highlights are passive. Move the pointer away from the canvas or leave it idle for five seconds to hide its cursor. Clearing a selection removes the highlights. A disconnected or out-of-sync editor clears its presence view until an authorized join completes.
+The editor document bar shows a People control with the number of distinct connected accounts. Its disclosure lists display names and identifies the current account with “you”. Remote cursor labels and colored node outlines or edge highlights are passive. Move the pointer away from the canvas or leave it idle for five seconds to hide its cursor. Clearing a selection removes the highlights. A disconnected or out-of-sync editor clears its presence view until an authorized join completes.
+
+### Editor document bar and canvas tools
+
+Workspaces, the guarded parent workspace link, the diagram title and textual live/save status stay visible. At narrower widths, the status and its actions use their own row. Document details reveals the complete title, confirmed version and loaded updated timestamp. Account contains Log out and its retry state. Retry, Resync and the unconfirmed-work banner stay in the editor's main flow.
+
+Delete selected appears near Canvas help when an editable selection exists, including edge and multiple selections. It follows the existing deletion behavior. Keyboard activation returns focus to the canvas without scrolling it when deletion is queued. Canvas help lists move, connect, resize, Delete and F2. The canvas description remains available with help closed. Escape from an open disclosure closes it and returns focus to its summary.

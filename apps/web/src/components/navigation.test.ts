@@ -8,7 +8,6 @@ import {
   resolveEditorNavigationOutsidePointer,
   shouldRestoreWorkspaceTriggerFocus,
   toggleEditorNavigation,
-  usesEditorWorkspaceNavigation,
   workspaceNavigationCloseLabel,
   workspaceNavigationFocusTarget,
   workspaceNavigationPanelLabel,
@@ -41,16 +40,6 @@ const editorSource = readFileSync(
 );
 
 describe("editor-only workspace navigation policy", () => {
-  test("applies only to diagram editor routes", () => {
-    expect(usesEditorWorkspaceNavigation("diagram")).toBe(true);
-    expect(usesEditorWorkspaceNavigation("workspaces")).toBe(false);
-    expect(usesEditorWorkspaceNavigation("workspace")).toBe(false);
-    expect(usesEditorWorkspaceNavigation("login")).toBe(false);
-    expect(usesEditorWorkspaceNavigation("register")).toBe(false);
-    expect(usesEditorWorkspaceNavigation("root")).toBe(false);
-    expect(usesEditorWorkspaceNavigation("not-found")).toBe(false);
-  });
-
   test("starts closed on every editor entry and toggles only local state", () => {
     expect(initialEditorNavigationOpen()).toBe(false);
     expect(toggleEditorNavigation(false)).toBe(true);
@@ -135,15 +124,14 @@ describe("editor-only workspace navigation policy", () => {
 });
 
 describe("editor-only shell wiring", () => {
-  test("AppShell hides the rail only for diagram routes", () => {
-    expect(appSource).toContain("!usesEditorWorkspaceNavigation(route.kind)");
-    expect(shellSource).toContain("showWorkspaceRail = true");
-    expect(shellSource).toContain("showWorkspaceRail ? (");
-    expect(shellSource).toContain("lg:grid lg:grid-cols-[224px_minmax(0,1fr)]");
-    expect(shellSource).toContain("lg:grid lg:grid-cols-[minmax(0,1fr)]");
-    // The persistent rail is not rendered as a stacked block on editor routes.
-    expect(shellSource).toContain("{showWorkspaceRail ? (");
-    expect(shellSource).toContain(") : null}");
+  test("only non-editor protected routes mount the existing masthead and rail", () => {
+    expect(appSource).toMatch(
+      /route.kind === "diagram" \? \([\s\S]*?<DiagramEditorPage[\s\S]*?\) : \(\s*<AppShell/,
+    );
+    expect(appSource).toContain("<WorkspacesPage />");
+    expect(appSource).toContain("<WorkspaceDetailPage");
+    expect(shellSource).toContain('<header className="h-14');
+    expect(shellSource).toContain("lg:grid-cols-[224px_minmax(0,1fr)]");
     // The dashboard rail and overlay share one list implementation.
     expect(shellSource).toContain("<WorkspaceNavigationList />");
     expect(listSource).toContain('to="/workspaces"');
