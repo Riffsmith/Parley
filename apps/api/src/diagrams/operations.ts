@@ -101,7 +101,7 @@ export function applyOperation(
       if (kind === "edge.delete") {
         edges.splice(index, 1);
       } else {
-        const { label, colorToken, startArrowhead, endArrowhead } =
+        const { label, colorToken, startArrowhead, endArrowhead, bendPoints } =
           payload.changes;
         const updated = { ...edge };
         if (label === null) delete updated.label;
@@ -115,6 +115,13 @@ export function applyOperation(
         if (endArrowhead === null) delete updated.endArrowhead;
         else if (endArrowhead !== undefined) {
           updated.endArrowhead = endArrowhead;
+        }
+        if (bendPoints === null) delete updated.bendPoints;
+        else if (bendPoints !== undefined) {
+          updated.bendPoints = bendPoints.map((point) => ({
+            x: point.x,
+            y: point.y,
+          }));
         }
         edges[index] = updated;
       }

@@ -1672,6 +1672,69 @@ describe("named diagram revisions (S9A)", () => {
     }
   });
 
+  test("revisions capture routes, keep legacy curves unmodified and retain cleared routes", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const capture = async (name: string) => {
+      const response = await captureRevision(
+        owner.cookie,
+        workspace.id,
+        diagram.id,
+        { name },
+      );
+      expect(response.statusCode).toBe(201);
+      return response.json<{ revision: DiagramRevisionDetail }>().revision;
+    };
+    const before = await capture("Before bends");
+    expect("bendPoints" in before.document.edges[0]!).toBe(false);
+    const original = before.document;
+    const baseEdge = original.edges[0]!;
+    const patch = (bendPoints: unknown, opId: string) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        {
+          opId,
+          kind: "edge.patch",
+          payload: { id: baseEdge.id, changes: { bendPoints } },
+        },
+      );
+    const bends = [
+      { x: 40, y: 60 },
+      { x: 220, y: 180 },
+    ];
+    await patch(bends, "bend-route");
+    const after = await capture("After bends");
+    expect(after.document).toEqual({
+      ...original,
+      version: original.version + 1,
+      edges: [{ ...baseEdge, bendPoints: bends }],
+    });
+    await patch(null, "clear-route");
+    const cleared = await capture("After clear");
+    expect(cleared.document.edges[0]).toEqual(baseEdge);
+    expect("bendPoints" in cleared.document.edges[0]!).toBe(false);
+
+    for (const snapshot of [before, after, cleared]) {
+      const detail = await getRevision(
+        member.cookie,
+        workspace.id,
+        diagram.id,
+        snapshot.id,
+      );
+      expect(detail.statusCode).toBe(200);
+      expect(
+        detail.json<{ revision: DiagramRevisionDetail }>().revision,
+      ).toEqual(snapshot);
+    }
+    expect("bendPoints" in before.document.edges[0]!).toBe(false);
+    expect(after.document.edges[0]?.bendPoints).toEqual(bends);
+    expect("bendPoints" in cleared.document.edges[0]!).toBe(false);
+  });
+
   test("saved revisions retain legacy and captured fill after a later edit", async () => {
     const { owner, member, workspace, diagram } = await collaboratorFixture();
     const capture = async (name: string) => {

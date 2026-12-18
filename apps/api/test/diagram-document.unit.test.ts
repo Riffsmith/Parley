@@ -7,6 +7,7 @@ import {
   DIAGRAM_CORNER_ROUNDING_MIN,
   DIAGRAM_ELEMENT_ID_MAX_LENGTH,
   DIAGRAM_LABEL_MAX_LENGTH,
+  DIAGRAM_MAX_BEND_POINTS,
   DIAGRAM_MAX_EDGES,
   DIAGRAM_MAX_EXPECTED_VERSION,
   DIAGRAM_MAX_NODES,
@@ -789,6 +790,164 @@ describe("edge arrowhead validation", () => {
       expect(() => parseDiagramOperation(operation)).toThrow();
     }
   });
+
+  test("accepts bounded bend points in saves, edge creates, patches and explicit clear", () => {
+    const points = [
+      { x: -12.5, y: 0 },
+      { x: 1_000_000, y: -1 },
+    ];
+    const saved = validDocument({
+      edges: [
+        {
+          id: "edge-1",
+          source: "node-1",
+          target: "node-2",
+          label: "Yes",
+          colorToken: "accent",
+          sourceSide: "left",
+          targetSide: "left",
+          startArrowhead: "arrow",
+          endArrowhead: "arrow",
+          bendPoints: points,
+        },
+      ],
+    });
+    const saveResult = validateSaveDiagramInput(bodyWith(saved));
+    expect(saveResult.ok).toBe(true);
+    if (saveResult.ok) {
+      expect(saveResult.value.edges).toEqual(saved.edges);
+    }
+    expect(
+      parseDiagramOperation({
+        opId: "edge-create",
+        kind: "edge.create",
+        payload: {
+          edge: {
+            id: "edge-3",
+            source: "node-1",
+            target: "node-2",
+            bendPoints: points,
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: "edge.create",
+      payload: { edge: { id: "edge-3", bendPoints: points } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "edge-route",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { bendPoints: points } },
+      }),
+    ).toMatchObject({
+      kind: "edge.patch",
+      payload: { id: "edge-1", changes: { bendPoints: points } },
+    });
+    expect(
+      parseDiagramOperation({
+        opId: "edge-route-clear",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { bendPoints: null } },
+      }),
+    ).toMatchObject({
+      kind: "edge.patch",
+      payload: { id: "edge-1", changes: { bendPoints: null } },
+    });
+    const maxPoints = Array.from(
+      { length: DIAGRAM_MAX_BEND_POINTS },
+      (_, index) => ({ x: index, y: -(index + 1) }),
+    );
+    expect(
+      parseDiagramOperation({
+        opId: "edge-route-max",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { bendPoints: maxPoints } },
+      }),
+    ).toMatchObject({ payload: { changes: { bendPoints: maxPoints } } });
+  });
+
+  test("rejects invalid or excessive bend points in saves, creates and patches", () => {
+    const baseEdge = validDocument().edges[0]!;
+    const tooMany = Array.from(
+      { length: DIAGRAM_MAX_BEND_POINTS + 1 },
+      (_, index) => ({ x: index, y: 0 }),
+    );
+    for (const bendPoints of [
+      [],
+      null,
+      "route",
+      [{ x: Number.NaN, y: 0 }],
+      [{ x: 0, y: Number.POSITIVE_INFINITY }],
+      [{ x: 1_000_001, y: 0 }],
+      [{ x: 0, y: -1_000_001 }],
+      [{ x: "0", y: 0 }],
+      [{ x: 0 }],
+      [{ x: 0, y: 0, extra: true }],
+      tooMany,
+    ]) {
+      expectFieldUnder(
+        "document.edges[0].bendPoints",
+        bodyWith({
+          ...validDocument(),
+          edges: [{ ...baseEdge, bendPoints }],
+        }),
+      );
+      if (bendPoints !== null) {
+        expect(() =>
+          parseDiagramOperation({
+            opId: "bad-patch",
+            kind: "edge.patch",
+            payload: { id: "edge-1", changes: { bendPoints } },
+          }),
+        ).toThrow();
+      }
+    }
+    for (const operation of [
+      {
+        opId: "bad-create",
+        kind: "edge.create",
+        payload: {
+          edge: {
+            id: "edge-3",
+            source: "node-1",
+            target: "node-2",
+            bendPoints: [{ x: 0, y: 0 }],
+            extra: true,
+          },
+        },
+      },
+      {
+        opId: "empty-patch",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { bendPoints: [] } },
+      },
+      {
+        opId: "odd-patch",
+        kind: "edge.patch",
+        payload: { id: "edge-1", changes: { bendPoints: [{ x: 0 }] } },
+      },
+      {
+        opId: "wrong-kind",
+        kind: "node.patch",
+        payload: { id: "node-1", changes: { bendPoints: [{ x: 0, y: 0 }] } },
+      },
+    ]) {
+      expect(() => parseDiagramOperation(operation)).toThrow();
+    }
+    const result = validateSaveDiagramInput(
+      bodyWith({
+        ...validDocument(),
+        edges: [{ ...baseEdge, bendPoints: tooMany }],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.fieldErrors["document.edges[0].bendPoints"]).toBe(
+        `Bend points can contain at most ${DIAGRAM_MAX_BEND_POINTS} points.`,
+      );
+    }
+  });
 });
 
 describe("geometry operation validation", () => {
@@ -1191,6 +1350,7 @@ describe("mirrored diagram save limits", () => {
       diagramLimits.colorTokenMaxLength,
     );
     expect(DIAGRAM_COORDINATE_LIMIT).toBe(diagramLimits.coordinateLimit);
+    expect(DIAGRAM_MAX_BEND_POINTS).toBe(diagramLimits.maxBendPoints);
     expect(DIAGRAM_NODE_DEFAULT_WIDTH).toBe(diagramLimits.nodeDefaultWidth);
     expect(DIAGRAM_NODE_DEFAULT_HEIGHT).toBe(diagramLimits.nodeDefaultHeight);
     expect(DIAGRAM_NODE_MIN_WIDTH).toBe(diagramLimits.nodeMinWidth);

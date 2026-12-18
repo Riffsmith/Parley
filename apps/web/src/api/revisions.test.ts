@@ -586,6 +586,57 @@ describe("revision detail API", () => {
     }
   });
 
+  test("preserves connection bend points in a revision snapshot and rejects invalid or excessive lists", async () => {
+    const bendPoints = [
+      { x: 220, y: 40 },
+      { x: 260, y: 140 },
+    ];
+    const routedDocument: DiagramDocument = {
+      ...DOCUMENT,
+      edges: [{ ...DOCUMENT.edges[0]!, bendPoints }],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ revision: { ...DETAIL, document: routedDocument } }),
+      ),
+    );
+    expect(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID)).toEqual({
+      ok: true,
+      data: { revision: { ...DETAIL, document: routedDocument } },
+    });
+
+    for (const invalid of [
+      [],
+      null,
+      [{ x: Number.NaN, y: 0 }],
+      [{ x: 0, y: 1_000_001 }],
+      [{ x: 0, y: 0, extra: true }],
+      Array.from({ length: diagramLimits.maxBendPoints + 1 }, (_, index) => ({
+        x: index,
+        y: 0,
+      })),
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            revision: {
+              ...DETAIL,
+              document: {
+                ...DOCUMENT,
+                edges: [
+                  { ...DOCUMENT.edges[0]!, bendPoints: invalid as never },
+                ],
+              },
+            },
+          }),
+        ),
+      );
+      invalidResult(await getRevision(WORKSPACE_ID, DIAGRAM_ID, REVISION_ID));
+    }
+  });
+
   test("parses endpoint sides in revisions and rejects invalid values", async () => {
     const arrowDocument: DiagramDocument = {
       ...DOCUMENT,

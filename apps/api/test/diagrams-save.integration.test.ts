@@ -1564,6 +1564,102 @@ describe("committed diagram operations", () => {
     expect((await read()).document).toEqual(saved);
   });
 
+  test("round-trips bend points through save and live patches and clears with null", async () => {
+    const { owner, workspace, start, apply, read } = await fixture();
+    const originalEdge = start.document.edges[0]!;
+    expect("bendPoints" in originalEdge).toBe(false);
+    const bendPoints = [
+      { x: 40, y: -20 },
+      { x: 280, y: 160 },
+    ];
+    const routedEdge: DiagramEdge = {
+      ...originalEdge,
+      sourceSide: "left",
+      targetSide: "left",
+      colorToken: "accent",
+      endArrowhead: "arrow",
+      bendPoints,
+    };
+    const document: DiagramDocument = {
+      ...start.document,
+      edges: [routedEdge],
+    };
+    const savedResponse = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      document,
+    );
+    expect(savedResponse.statusCode).toBe(200);
+    const reloaded = await read();
+    expect(reloaded.version).toBe(start.version + 1);
+    expect(reloaded.document).toEqual({
+      ...document,
+      version: reloaded.version,
+    });
+    expect(reloaded.document.edges[0]?.bendPoints).toEqual(bendPoints);
+
+    const moved = [
+      { x: 100, y: 220 },
+      { x: 300, y: 240 },
+    ];
+    const patch = await apply({
+      opId: "move-route",
+      kind: "edge.patch",
+      payload: { id: originalEdge.id, changes: { bendPoints: moved } },
+    });
+    expect(patch.receipt.version).toBe(reloaded.version + 1);
+    expect((await read()).document.edges[0]).toEqual({
+      ...routedEdge,
+      bendPoints: moved,
+    });
+
+    for (const invalid of [
+      [],
+      [{ x: Number.NaN, y: 0 }],
+      [{ x: 1_000_001, y: 0 }],
+      [{ x: 0, y: 0, z: 1 }],
+      Array.from({ length: 33 }, (_, index) => ({ x: index, y: 0 })),
+    ]) {
+      await expect(
+        apply({
+          opId: "bad-route",
+          kind: "edge.patch",
+          payload: { id: originalEdge.id, changes: { bendPoints: invalid } },
+        }),
+      ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    }
+    const rejectedSave = await saveDiagram(
+      owner.cookie,
+      workspace.id,
+      start.id,
+      {
+        ...(await read()).document,
+        edges: [{ ...routedEdge, bendPoints: [{ x: 0 }] }],
+      },
+    );
+    expect(rejectedSave.statusCode).toBe(400);
+
+    const cleared = await apply({
+      opId: "clear-route",
+      kind: "edge.patch",
+      payload: { id: originalEdge.id, changes: { bendPoints: null } },
+    });
+    expect(cleared.receipt.version).toBe(patch.receipt.version + 1);
+    const clearedDocument = await read();
+    expect(clearedDocument.version).toBe(cleared.receipt.version);
+    const clearedEdge = clearedDocument.document.edges[0]!;
+    const expectedCleared: DiagramEdge = { ...routedEdge };
+    delete expectedCleared.bendPoints;
+    expect(clearedEdge).toEqual(expectedCleared);
+    expect("bendPoints" in clearedEdge).toBe(false);
+    expect(clearedEdge.label).toBe(originalEdge.label);
+    expect(clearedEdge.colorToken).toBe("accent");
+    expect(clearedEdge.endArrowhead).toBe("arrow");
+    expect(clearedEdge.sourceSide).toBe("left");
+    expect(clearedEdge.targetSide).toBe("left");
+  });
+
   test("round-trips shape fill and rejects invalid or non-shape fill", async () => {
     const { workspace, owner, start, apply, read } = await fixture();
     const nodes: DiagramNode[] = [

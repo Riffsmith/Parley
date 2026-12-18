@@ -26,6 +26,7 @@ import {
 } from "../../web/src/diagrams/liveEditor.ts";
 import {
   deletionIntents,
+  edgeBendPointsIntent,
   edgeCreateIntent,
   edgePropertyIntent,
   moveIntents,
@@ -1320,6 +1321,94 @@ describe("live editor controller against the real S5B server", () => {
     expect(reloaded.document.edges[0]).toEqual(
       ownerFinal.confirmed!.document.edges[0],
     );
+  });
+
+  test("two signed-in editors sync saved bend points, a node move and an explicit clear", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const first = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const second = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(first, second);
+    first.start();
+    second.start();
+    await Promise.all([waitForReady(first, 2), waitForReady(second, 2)]);
+
+    const edgeOf = (editor: LiveDiagramEditor, id: string) =>
+      editor
+        .getSnapshot()
+        .confirmed!.document.edges.find((edge) => edge.id === id)!;
+    const created: DiagramEdge = {
+      id: "routed-edge",
+      source: start.document.nodes[0]!.id,
+      target: start.document.nodes[1]!.id,
+      sourceSide: "left",
+      targetSide: "left",
+      label: "Routed",
+      colorToken: "accent",
+      endArrowhead: "arrow",
+    };
+    expect(first.enqueue(edgeCreateIntent(created))).toBe(true);
+    await waitForReady(second, 3);
+    expect(edgeOf(second, created.id)).toEqual(created);
+
+    const bends = [
+      { x: 30, y: -10 },
+      { x: 260, y: 140 },
+    ];
+    expect(
+      second.enqueue(edgeBendPointsIntent(edgeOf(second, created.id), bends)!),
+    ).toBe(true);
+    await waitForReady(first, 4);
+    expect(edgeOf(first, created.id)).toEqual({
+      ...created,
+      bendPoints: bends,
+    });
+
+    const node = first.getSnapshot().confirmed!.document.nodes[0]!;
+    const movedPosition = { x: 640, y: 180 };
+    expect(
+      second.enqueue(
+        moveIntents([node], new Map([[node.id, movedPosition]]))[0]!,
+      ),
+    ).toBe(true);
+    await waitForReady(first, 5);
+    expect(
+      first
+        .getSnapshot()
+        .confirmed!.document.nodes.find((item) => item.id === node.id)
+        ?.position,
+    ).toEqual(movedPosition);
+    // Moving an endpoint leaves saved bend points fixed in diagram space.
+    expect(edgeOf(first, created.id)).toEqual({
+      ...created,
+      bendPoints: bends,
+    });
+
+    expect(
+      second.enqueue(edgeBendPointsIntent(edgeOf(second, created.id), null)!),
+    ).toBe(true);
+    const [firstFinal, secondFinal] = await Promise.all([
+      waitForReady(first, 6),
+      waitForReady(second, 6),
+    ]);
+    expect(firstFinal.confirmed?.document).toEqual(
+      secondFinal.confirmed?.document,
+    );
+    const cleared = edgeOf(first, created.id);
+    expect(cleared).toEqual(created);
+    expect("bendPoints" in cleared).toBe(false);
+    const reloaded = await readDiagram(owner.cookie, workspace.id, start.id);
+    expect(reloaded.version).toBe(6);
+    expect(reloaded.document).toEqual(firstFinal.confirmed!.document);
   });
 
   test("two clients sync every side pair, a move and resize, an arrowhead, and a cleared shape label", async () => {

@@ -24,6 +24,7 @@ import {
 } from "@xyflow/react";
 import {
   diagramLimits,
+  type DiagramBendPoint,
   type DiagramDocument,
   type DiagramRevisionDetail,
   type Participant,
@@ -56,6 +57,11 @@ import {
 } from "../diagrams/palette.ts";
 import { nodeResizeIntent, type NodeGeometry } from "../diagrams/nodeResize.ts";
 import { NodeResizeContext } from "../diagrams/nodeResizeContext.ts";
+import { EdgeRouteContext } from "../diagrams/edgeRouteContext.ts";
+import {
+  bendPointsEqual,
+  normalizedBendPoints,
+} from "../diagrams/edgeRoute.ts";
 import {
   createEdgeId,
   edgeFromConnection,
@@ -67,6 +73,7 @@ import {
 } from "../diagrams/document.ts";
 import {
   deletionIntents,
+  edgeBendPointsIntent,
   edgeCreateIntent,
   edgePropertyIntent,
   moveIntents,
@@ -821,6 +828,59 @@ export function DiagramEditorPage({
       onResizeEnd: handleNodeResizeEnd,
     }),
     [canEdit, handleNodeResizeEnd, handleNodeResizeStart, previewRevision],
+  );
+
+  const handleRouteEditStart = useCallback(() => {
+    beginGesture("bend-drag");
+  }, [beginGesture]);
+  const handleRouteEditEnd = useCallback(() => {
+    endGesture("bend-drag");
+  }, [endGesture]);
+  const handleCommitBendPoints = useCallback(
+    (
+      edgeId: string,
+      expected: readonly DiagramBendPoint[],
+      next: readonly DiagramBendPoint[] | null,
+    ): boolean => {
+      const controller = controllerRef.current;
+      if (!canEdit || previewRevision !== null || !controller) {
+        return false;
+      }
+      // Read the controller's current draft instead of React state so a
+      // remote update that arrived since the last render is already visible.
+      const snapshot = controller.getSnapshot();
+      const latestDocument = snapshot.document ?? liveDocument;
+      if (!snapshot.canEdit || !latestDocument) {
+        return false;
+      }
+      const edge = latestDocument.edges.find((item) => item.id === edgeId);
+      if (!edge) {
+        return false;
+      }
+      // A conflicting remote route change must win; never overwrite it with
+      // a stale local drag or edit.
+      if (!bendPointsEqual(normalizedBendPoints(edge.bendPoints), expected)) {
+        return false;
+      }
+      const intent = edgeBendPointsIntent(edge, next);
+      return intent ? controller.enqueue(intent) : false;
+    },
+    [canEdit, liveDocument, previewRevision],
+  );
+  const routeContext = useMemo(
+    () => ({
+      editable: canEdit && previewRevision === null,
+      commitBendPoints: handleCommitBendPoints,
+      beginRouteEdit: handleRouteEditStart,
+      endRouteEdit: handleRouteEditEnd,
+    }),
+    [
+      canEdit,
+      handleCommitBendPoints,
+      handleRouteEditEnd,
+      handleRouteEditStart,
+      previewRevision,
+    ],
   );
 
   const dismissInspector = useCallback(
@@ -1852,53 +1912,55 @@ export function DiagramEditorPage({
             className="relative min-h-[480px] flex-1 overflow-hidden rounded-panel border border-border-subtle bg-surface-app focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             {liveDocument ? (
-              <NodeResizeContext.Provider value={resizeContext}>
-                <ReactFlow<ParleyNode, ParleyEdge>
-                  nodes={presentedNodes}
-                  elevateNodesOnSelect={false}
-                  edges={presentedEdges}
-                  onSelectionChange={handlePresenceSelection}
-                  nodeTypes={nodeTypes}
-                  edgeTypes={parleyEdgeTypes}
-                  connectionMode={ConnectionMode.Loose}
-                  onNodesChange={handleNodesChange}
-                  onEdgesChange={handleEdgesChange}
-                  onConnect={handleConnect}
-                  onMoveStart={() => beginGesture("move")}
-                  onMoveEnd={() => endGesture("move")}
-                  onNodeDragStart={() => beginGesture("node-drag")}
-                  onNodeDragStop={handleNodeDragStop}
-                  onSelectionDragStart={() => beginGesture("selection-drag")}
-                  onSelectionDragStop={() => endGesture("selection-drag")}
-                  onSelectionStart={() => beginGesture("selection")}
-                  onSelectionEnd={() => endGesture("selection")}
-                  onConnectStart={() => beginGesture("connect")}
-                  onConnectEnd={() => endGesture("connect")}
-                  onBeforeDelete={handleBeforeDelete}
-                  onInit={setFlow}
-                  className="parley-flow"
-                  aria-label="Diagram canvas"
-                  aria-describedby="diagram-canvas-help"
-                  fitView
-                  fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
-                  minZoom={0.2}
-                  maxZoom={2}
-                  nodesDraggable={canEdit}
-                  nodesConnectable={canEdit}
-                  elementsSelectable
-                  edgesReconnectable={false}
-                  deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
-                >
-                  <Background
-                    variant={BackgroundVariant.Dots}
-                    gap={20}
-                    size={1}
-                    color="var(--color-border-subtle)"
-                  />
-                  <Controls showInteractive={false} position="bottom-left" />
-                  <PresenceCursors participants={peers} />
-                </ReactFlow>
-              </NodeResizeContext.Provider>
+              <EdgeRouteContext.Provider value={routeContext}>
+                <NodeResizeContext.Provider value={resizeContext}>
+                  <ReactFlow<ParleyNode, ParleyEdge>
+                    nodes={presentedNodes}
+                    elevateNodesOnSelect={false}
+                    edges={presentedEdges}
+                    onSelectionChange={handlePresenceSelection}
+                    nodeTypes={nodeTypes}
+                    edgeTypes={parleyEdgeTypes}
+                    connectionMode={ConnectionMode.Loose}
+                    onNodesChange={handleNodesChange}
+                    onEdgesChange={handleEdgesChange}
+                    onConnect={handleConnect}
+                    onMoveStart={() => beginGesture("move")}
+                    onMoveEnd={() => endGesture("move")}
+                    onNodeDragStart={() => beginGesture("node-drag")}
+                    onNodeDragStop={handleNodeDragStop}
+                    onSelectionDragStart={() => beginGesture("selection-drag")}
+                    onSelectionDragStop={() => endGesture("selection-drag")}
+                    onSelectionStart={() => beginGesture("selection")}
+                    onSelectionEnd={() => endGesture("selection")}
+                    onConnectStart={() => beginGesture("connect")}
+                    onConnectEnd={() => endGesture("connect")}
+                    onBeforeDelete={handleBeforeDelete}
+                    onInit={setFlow}
+                    className="parley-flow"
+                    aria-label="Diagram canvas"
+                    aria-describedby="diagram-canvas-help"
+                    fitView
+                    fitViewOptions={{ padding: 0.2, maxZoom: 1.2 }}
+                    minZoom={0.2}
+                    maxZoom={2}
+                    nodesDraggable={canEdit}
+                    nodesConnectable={canEdit}
+                    elementsSelectable
+                    edgesReconnectable={false}
+                    deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
+                  >
+                    <Background
+                      variant={BackgroundVariant.Dots}
+                      gap={20}
+                      size={1}
+                      color="var(--color-border-subtle)"
+                    />
+                    <Controls showInteractive={false} position="bottom-left" />
+                    <PresenceCursors participants={peers} />
+                  </ReactFlow>
+                </NodeResizeContext.Provider>
+              </EdgeRouteContext.Provider>
             ) : (
               <div
                 role="status"
@@ -1947,8 +2009,12 @@ export function DiagramEditorPage({
                 >
                   <p>
                     Drag to move or drag a node corner to resize. Drag between
-                    handles on either side of a node to connect. Select an
-                    element and press Delete to remove it or F2 for properties.
+                    handles on either side of a node to connect. Select a
+                    connection and use its plus controls to add bend points;
+                    drag a bend point to move it, or focus it and use the arrow
+                    keys to adjust it and Delete or Backspace to remove it.
+                    Select an element and press Delete to remove it or F2 for
+                    properties.
                   </p>
                 </EditorDisclosure>
               </div>

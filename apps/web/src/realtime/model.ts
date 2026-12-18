@@ -5,6 +5,7 @@ import type {
   DiagramOperation,
 } from "@parley/shared";
 import { documentValidationMessage } from "../diagrams/document.ts";
+import { cloneBendPoints } from "../diagrams/edgeRoute.ts";
 
 /**
  * Pure confirmed-state reducer for the S5A operation contract. The client
@@ -24,7 +25,12 @@ function cloneNode(node: DiagramNode): DiagramNode {
 }
 
 function cloneEdge(edge: DiagramEdge): DiagramEdge {
-  return { ...edge };
+  return {
+    ...edge,
+    ...(edge.bendPoints === undefined
+      ? {}
+      : { bendPoints: cloneBendPoints(edge.bendPoints) }),
+  };
 }
 
 export function applyConfirmedOperation(
@@ -151,7 +157,7 @@ export function applyConfirmedOperation(
         edges.splice(index, 1);
       } else {
         const updated = cloneEdge(edge);
-        const { label, colorToken, startArrowhead, endArrowhead } =
+        const { label, colorToken, startArrowhead, endArrowhead, bendPoints } =
           payload.changes;
         if (label === null) {
           delete updated.label;
@@ -172,6 +178,11 @@ export function applyConfirmedOperation(
           delete updated.endArrowhead;
         } else if (endArrowhead !== undefined) {
           updated.endArrowhead = endArrowhead;
+        }
+        if (bendPoints === null) {
+          delete updated.bendPoints;
+        } else if (bendPoints !== undefined) {
+          updated.bendPoints = cloneBendPoints(bendPoints);
         }
         edges[index] = updated;
       }

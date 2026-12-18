@@ -1,6 +1,8 @@
 # Known issues
 
-- Owner Firefox acceptance is pending for bidirectional side handles, same-side curves and target arrows, attached sides after movement and resizing, an unfilled shape, two-profile sync and reload, and blank or cleared labels on the live and revision canvases. See the [connection and label checklist](latest-session-report.md#owner-firefox-pass).
+- Owner Firefox verification is pending for manual connection bend points: selecting an editable edge shows handles only while selected; path-order add controls; drag preview and one release commit while zoomed; two-profile sync sees the released route; moving/resizing an endpoint leaves bends fixed and attached to chosen sides; arrowheads/color/labels/hit area survive; read-only Before preview and comparison show routes; removing all points restores the curve; keyboard-only add/adjust/remove does not delete the edge; and Escape cancels a drag without changing the route. See the [bend-point checklist](latest-session-report.md#owner-firefox-pass). No browser was operated; visuals and pointer behavior remain unverified.
+
+- The preceding connection sides and blank basic-shape labels slice was accepted by the owner before this session. Earlier pending Firefox notes for shape fill, arrowheads, shapes/rounding, auth polish, browsing shell/workspace detail, grouping and stencils remain as recorded below.
 
 - Owner Firefox acceptance is pending for shape stacking, dragging through an unfilled interior, selecting and resizing by the outline, custom solid fill with an independent border, two-profile display, reload and Before/After previews. See the [shape fill checklist](https://github.com/riffsmith/Parley/blob/6500be2/docs/handover/latest-session-report.md#owner-firefox-pass).
 

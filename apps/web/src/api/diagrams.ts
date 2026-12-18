@@ -19,6 +19,7 @@ import {
   isValidCornerRounding,
 } from "../diagrams/shapeGeometry.ts";
 import { isEdgeArrowhead } from "../diagrams/edgeArrowheads.ts";
+import { cloneBendPoints, isValidBendPoints } from "../diagrams/edgeRoute.ts";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -163,6 +164,12 @@ function parseDiagramEdge(value: unknown): DiagramEdge {
       throw new Error("Invalid diagram edge side");
     }
     edge[side] = selectedSide;
+  }
+  if (value.bendPoints !== undefined) {
+    if (!isValidBendPoints(value.bendPoints)) {
+      throw new Error("Invalid diagram edge bend points");
+    }
+    edge.bendPoints = cloneBendPoints(value.bendPoints);
   }
   return edge;
 }

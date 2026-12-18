@@ -1,12 +1,14 @@
 import {
   diagramLimits,
   isShapeFill,
+  type DiagramBendPoint,
   type DiagramShapeFill,
   type DiagramEdgeArrowhead,
   type DiagramShapeVariant,
 } from "@parley/shared";
 import { isCanonicalHexColor } from "./borderColor.ts";
 import { isEdgeArrowhead } from "./edgeArrowheads.ts";
+import { isValidBendPoints } from "./edgeRoute.ts";
 import {
   isShapeVariant,
   isValidCornerRounding,
@@ -14,6 +16,7 @@ import {
 } from "./shapeGeometry.ts";
 import {
   setFlowEdgeArrowhead,
+  setFlowEdgeBendPoints,
   setFlowEdgeColor,
   setFlowEdgeLabel,
   type FlowDiagram,
@@ -60,7 +63,8 @@ export type PropertyEdit =
   | {
       field: "startArrowhead" | "endArrowhead";
       value: DiagramEdgeArrowhead;
-    };
+    }
+  | { field: "bendPoints"; value: DiagramBendPoint[] | null };
 
 /** Node borders accept the existing presets plus canonical custom #RRGGBB. */
 export function isNodeBorderColorValue(value: string): boolean {
@@ -88,6 +92,13 @@ export function editDiagramProperty(
   if (
     (edit.field === "startArrowhead" || edit.field === "endArrowhead") &&
     !isEdgeArrowhead(edit.value)
+  ) {
+    return draft;
+  }
+  if (
+    edit.field === "bendPoints" &&
+    edit.value !== null &&
+    !isValidBendPoints(edit.value)
   ) {
     return draft;
   }
@@ -165,6 +176,7 @@ export function editDiagramProperty(
         break;
       case "startArrowhead":
       case "endArrowhead":
+      case "bendPoints":
         return draft;
     }
     return {
@@ -194,6 +206,8 @@ export function editDiagramProperty(
       edge,
       edit.value === "" ? undefined : edit.value,
     );
+  } else if (edit.field === "bendPoints") {
+    updated = setFlowEdgeBendPoints(edge, edit.value);
   } else {
     if (!isEdgeArrowhead(edit.value)) {
       return draft;

@@ -3,6 +3,7 @@ import {
   isDiagramEdgeSide,
   isShapeFill,
   diagramLimits,
+  type DiagramBendPoint,
   type Participant,
   type DiagramDocument,
   type DiagramEdge,
@@ -17,6 +18,7 @@ import {
 import { isCanonicalHexColor } from "../diagrams/borderColor.ts";
 import { documentValidationMessage } from "../diagrams/document.ts";
 import { isEdgeArrowhead } from "../diagrams/edgeArrowheads.ts";
+import { cloneBendPoints, isValidBendPoints } from "../diagrams/edgeRoute.ts";
 import {
   isShapeVariant,
   isValidCornerRounding,
@@ -242,6 +244,7 @@ function parseEdge(value: unknown): DiagramEdge | null {
       "colorToken",
       "startArrowhead",
       "endArrowhead",
+      "bendPoints",
     ])
   ) {
     return null;
@@ -258,6 +261,12 @@ function parseEdge(value: unknown): DiagramEdge | null {
     source: value.source,
     target: value.target,
   };
+  if (value.bendPoints !== undefined) {
+    if (!isValidBendPoints(value.bendPoints)) {
+      return null;
+    }
+    edge.bendPoints = cloneBendPoints(value.bendPoints);
+  }
   if (value.label !== undefined) {
     if (!isLabel(value.label)) {
       return null;
@@ -420,6 +429,7 @@ function parseEdgePatchChanges(value: Record<string, unknown>): {
   colorToken?: string | null;
   startArrowhead?: NonNullable<DiagramEdge["startArrowhead"]> | null;
   endArrowhead?: NonNullable<DiagramEdge["endArrowhead"]> | null;
+  bendPoints?: DiagramBendPoint[] | null;
 } | null {
   if (
     !hasOnlyKeys(value, [
@@ -427,6 +437,7 @@ function parseEdgePatchChanges(value: Record<string, unknown>): {
       "colorToken",
       "startArrowhead",
       "endArrowhead",
+      "bendPoints",
     ])
   ) {
     return null;
@@ -440,6 +451,7 @@ function parseEdgePatchChanges(value: Record<string, unknown>): {
     colorToken?: string | null;
     startArrowhead?: NonNullable<DiagramEdge["startArrowhead"]> | null;
     endArrowhead?: NonNullable<DiagramEdge["endArrowhead"]> | null;
+    bendPoints?: DiagramBendPoint[] | null;
   } = {};
   if (Object.hasOwn(value, "label")) {
     if (value.label !== null && !isLabel(value.label)) {
@@ -471,6 +483,16 @@ function parseEdgePatchChanges(value: Record<string, unknown>): {
     changes.endArrowhead = value.endArrowhead as NonNullable<
       DiagramEdge["endArrowhead"]
     > | null;
+  }
+  if (Object.hasOwn(value, "bendPoints")) {
+    if (value.bendPoints === null) {
+      changes.bendPoints = null;
+    } else {
+      if (!isValidBendPoints(value.bendPoints)) {
+        return null;
+      }
+      changes.bendPoints = cloneBendPoints(value.bendPoints);
+    }
   }
   return changes;
 }

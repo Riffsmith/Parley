@@ -7,6 +7,7 @@ import {
   type DiagramNodeType,
 } from "@parley/shared";
 import { edgeArrowheadLabel } from "./edgeArrowheads.ts";
+import { bendPointsComparisonLabel, bendPointsEqual } from "./edgeRoute.ts";
 
 /**
  * Pure two-revision element comparison for the revision history UI (S9B).
@@ -367,6 +368,14 @@ function diffEdge(
       label: "End arrowhead",
       before: edgeArrowheadLabel(beforeEnd),
       after: edgeArrowheadLabel(afterEnd),
+    });
+  }
+  if (!bendPointsEqual(before.bendPoints, after.bendPoints)) {
+    fields.push({
+      field: "bendPoints",
+      label: "Bend points",
+      before: bendPointsComparisonLabel(before.bendPoints),
+      after: bendPointsComparisonLabel(after.bendPoints),
     });
   }
   return fields;

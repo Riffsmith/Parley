@@ -3,6 +3,7 @@ import {
   diagramLimits,
   isDiagramEdgeSide,
   isShapeFill,
+  type DiagramBendPoint,
   type DiagramShapeFill,
   type DiagramDocument,
   type DiagramEdge,
@@ -16,6 +17,7 @@ import {
 import type { Connection, Edge, Node } from "@xyflow/react";
 import { isCanonicalHexColor } from "./borderColor.ts";
 import { isEdgeArrowhead } from "./edgeArrowheads.ts";
+import { cloneBendPoints, isValidBendPoints } from "./edgeRoute.ts";
 import {
   isShapeVariant,
   shapeVariantNames,
@@ -48,6 +50,7 @@ export type ParleyEdgeData = {
   colorToken?: string;
   startArrowhead?: DiagramEdgeArrowhead;
   endArrowhead?: DiagramEdgeArrowhead;
+  bendPoints?: DiagramBendPoint[];
 };
 
 export type ParleyEdge = Edge<ParleyEdgeData>;
@@ -237,6 +240,20 @@ export function setFlowEdgeColor(
   return withEdgeMarkers({ ...edge, data, style });
 }
 
+/** Replaces or clears only the manual route on a React Flow edge. */
+export function setFlowEdgeBendPoints(
+  edge: ParleyEdge,
+  points: readonly DiagramBendPoint[] | null | undefined,
+): ParleyEdge {
+  const data = { ...edge.data };
+  if (points === null || points === undefined || points.length === 0) {
+    delete data.bendPoints;
+  } else {
+    data.bendPoints = cloneBendPoints(points);
+  }
+  return withEdgeMarkers({ ...edge, data });
+}
+
 function toFlowEdge(edge: DiagramEdge): ParleyEdge {
   const sourceHandle = edge.sourceSide ?? diagramEdgeDefaults.sourceSide;
   const targetHandle = edge.targetSide ?? diagramEdgeDefaults.targetSide;
@@ -262,6 +279,9 @@ function toFlowEdge(edge: DiagramEdge): ParleyEdge {
   }
   if (isEdgeArrowhead(edge.endArrowhead)) {
     data.endArrowhead = edge.endArrowhead;
+  }
+  if (isValidBendPoints(edge.bendPoints)) {
+    data.bendPoints = cloneBendPoints(edge.bendPoints);
   }
   return Object.keys(data).length > 0
     ? withEdgeMarkers({ ...flowEdge, data })
@@ -335,6 +355,9 @@ function toDiagramEdge(edge: ParleyEdge): DiagramEdge {
   }
   if (isEdgeArrowhead(edge.data?.endArrowhead)) {
     diagramEdge.endArrowhead = edge.data.endArrowhead;
+  }
+  if (isValidBendPoints(edge.data?.bendPoints)) {
+    diagramEdge.bendPoints = cloneBendPoints(edge.data.bendPoints);
   }
   return diagramEdge;
 }
@@ -603,6 +626,9 @@ export function documentValidationMessage(
       (edge.endArrowhead !== undefined && !isEdgeArrowhead(edge.endArrowhead))
     ) {
       return "Edge arrowheads must be none or arrow.";
+    }
+    if (edge.bendPoints !== undefined && !isValidBendPoints(edge.bendPoints)) {
+      return `Connection bend points must be 1 to ${diagramLimits.maxBendPoints} finite coordinate pairs within the diagram bounds.`;
     }
   }
 

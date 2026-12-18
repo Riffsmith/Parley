@@ -181,6 +181,12 @@ function PropertyFields({
     selection.kind === "edge"
       ? (selection.element.data?.endArrowhead ?? "none")
       : "none";
+  const bendPoints =
+    selection.kind === "edge" &&
+    Array.isArray(selection.element.data?.bendPoints)
+      ? selection.element.data.bendPoints
+      : [];
+  const bendPointCount = bendPoints.length;
   const isNode = selection.kind === "node";
   const isCustomColor = isNode && isCanonicalHexColor(color);
   const isKnownColor = Object.hasOwn(propertyColors, color);
@@ -658,6 +664,30 @@ function PropertyFields({
             className="text-helper text-text-secondary"
           >
             Start is the source; End is the target.
+          </p>
+        </div>
+      ) : null}
+      {selection.kind === "edge" ? (
+        <div className="grid gap-1.5 rounded-control border border-border-subtle bg-surface-muted p-2">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="parley-label">Bend points</span>
+            <span className="text-helper text-text-secondary">
+              {bendPointCount === 0
+                ? "None"
+                : `${bendPointCount} ${bendPointCount === 1 ? "point" : "points"}`}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={locked || bendPointCount === 0}
+            onClick={() => update({ field: "bendPoints", value: null })}
+            className="parley-button parley-button--secondary parley-button--auto h-8 justify-self-start"
+          >
+            Clear bend points
+          </button>
+          <p className="text-helper text-text-secondary">
+            Select the connection to add, drag or remove bend points on the
+            canvas. Clearing restores the automatic curve.
           </p>
         </div>
       ) : null}

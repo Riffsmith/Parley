@@ -1,5 +1,9 @@
 import { isShapeFill } from "@parley/shared";
-import type { DiagramEdge, DiagramNode } from "@parley/shared";
+import type {
+  DiagramBendPoint,
+  DiagramEdge,
+  DiagramNode,
+} from "@parley/shared";
 import type { DiagramOperationInput } from "../realtime/index.ts";
 import type { ParleyEdge, ParleyNode } from "./document.ts";
 import {
@@ -8,6 +12,11 @@ import {
   type PropertyEdit,
 } from "./properties.ts";
 import { isEdgeArrowhead } from "./edgeArrowheads.ts";
+import {
+  bendPointsEqual,
+  cloneBendPoints,
+  isValidBendPoints,
+} from "./edgeRoute.ts";
 import {
   isValidCornerRounding,
   supportsCornerRounding,
@@ -100,6 +109,9 @@ export function nodePropertyIntent(
       payload: { id: node.id, changes: { label: edit.value } },
     };
   }
+  if (edit.field === "bendPoints") {
+    return null;
+  }
   if (edit.field === "fill") {
     if (
       node.type !== "shape" ||
@@ -154,6 +166,39 @@ export function nodePropertyIntent(
   return { kind: "node.patch", payload: { id: node.id, changes } };
 }
 
+/**
+ * Builds one route-only edge patch. Omitted fields (label, color, arrowheads,
+ * endpoints and sides) are never included; an empty route clears them.
+ */
+export function edgeBendPointsIntent(
+  edge: DiagramEdge,
+  next: readonly DiagramBendPoint[] | null,
+): DiagramOperationInput | null {
+  const current = edge.bendPoints ?? [];
+  if (next === null) {
+    if (current.length === 0) {
+      return null;
+    }
+    return {
+      kind: "edge.patch",
+      payload: { id: edge.id, changes: { bendPoints: null } },
+    };
+  }
+  if (!isValidBendPoints(next)) {
+    return null;
+  }
+  if (bendPointsEqual(current, next)) {
+    return null;
+  }
+  return {
+    kind: "edge.patch",
+    payload: {
+      id: edge.id,
+      changes: { bendPoints: cloneBendPoints(next) },
+    },
+  };
+}
+
 export function edgePropertyIntent(
   edge: DiagramEdge,
   edit: PropertyEdit,
@@ -164,6 +209,9 @@ export function edgePropertyIntent(
     edit.field === "fill"
   ) {
     return null;
+  }
+  if (edit.field === "bendPoints") {
+    return edgeBendPointsIntent(edge, edit.value);
   }
   if (edit.field === "startArrowhead" || edit.field === "endArrowhead") {
     if (!isEdgeArrowhead(edit.value)) {

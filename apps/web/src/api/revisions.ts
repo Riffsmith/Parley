@@ -15,6 +15,7 @@ import {
   type DiagramShapeVariant,
 } from "@parley/shared";
 import { documentValidationMessage } from "../diagrams/document.ts";
+import { isValidBendPoints } from "../diagrams/edgeRoute.ts";
 import { apiRequest, type ApiResult } from "./client.ts";
 
 const UUID_PATTERN =
@@ -217,6 +218,12 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     ) {
       throw new Error("Invalid revision document edge end arrowhead");
     }
+    if (
+      entry.bendPoints !== undefined &&
+      !isValidBendPoints(entry.bendPoints)
+    ) {
+      throw new Error("Invalid revision document edge bend points");
+    }
     const edge: DiagramEdge = {
       id: entry.id,
       source: entry.source,
@@ -245,6 +252,12 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
         throw new Error("Invalid revision document edge side");
       }
       edge[side] = selectedSide;
+    }
+    if (entry.bendPoints !== undefined) {
+      edge.bendPoints = entry.bendPoints.map((point) => ({
+        x: point.x,
+        y: point.y,
+      }));
     }
     return edge;
   });

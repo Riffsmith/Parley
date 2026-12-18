@@ -1,4 +1,5 @@
 import type {
+  DiagramBendPoint,
   DiagramDocument,
   DiagramEdge,
   DiagramEdgeSide,
@@ -33,6 +34,7 @@ export const DIAGRAM_NODE_MAX_WIDTH = 2_000;
 export const DIAGRAM_NODE_MAX_HEIGHT = 2_000;
 export const DIAGRAM_CORNER_ROUNDING_MIN = 0;
 export const DIAGRAM_CORNER_ROUNDING_MAX = 100;
+export const DIAGRAM_MAX_BEND_POINTS = 32;
 export const DIAGRAM_MAX_EXPECTED_VERSION = 2_147_483_646;
 
 // Diagram document v1 vocabulary. Mirrors DiagramNodeType and
@@ -198,6 +200,42 @@ function validatePosition(
     }
   }
   return ok;
+}
+
+/** Validates and clones one bounded ordered bend-point list. */
+function validateBendPoints(
+  value: unknown,
+  path: string,
+  fieldErrors: Record<string, string>,
+): DiagramBendPoint[] | null {
+  if (!Array.isArray(value)) {
+    fieldErrors[path] = "Bend points must be an array.";
+    return null;
+  }
+  if (value.length === 0) {
+    fieldErrors[path] = "Bend points must contain at least one point.";
+    return null;
+  }
+  if (value.length > DIAGRAM_MAX_BEND_POINTS) {
+    fieldErrors[path] =
+      `Bend points can contain at most ${DIAGRAM_MAX_BEND_POINTS} points.`;
+    return null;
+  }
+  let ok = true;
+  const points: DiagramBendPoint[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const entry = value[index];
+    const pointPath = `${path}[${index}]`;
+    const errorCount = Object.keys(fieldErrors).length;
+    const validCoordinates = validatePosition(entry, pointPath, fieldErrors);
+    if (!validCoordinates || Object.keys(fieldErrors).length > errorCount) {
+      ok = false;
+      continue;
+    }
+    const point = entry as Record<string, unknown>;
+    points.push({ x: (point.x as number) + 0, y: (point.y as number) + 0 });
+  }
+  return ok ? points : null;
 }
 
 function validateNodeSize(
@@ -394,6 +432,7 @@ function validateEdgeEntry(
       "colorToken",
       "startArrowhead",
       "endArrowhead",
+      "bendPoints",
     ],
     path,
     fieldErrors,
@@ -446,6 +485,17 @@ function validateEdgeEntry(
       ok = false;
     }
   }
+  let bendPoints: DiagramBendPoint[] | null = null;
+  if (entry.bendPoints !== undefined) {
+    bendPoints = validateBendPoints(
+      entry.bendPoints,
+      `${path}.bendPoints`,
+      fieldErrors,
+    );
+    if (!bendPoints) {
+      ok = false;
+    }
+  }
   if (!ok) {
     return null;
   }
@@ -471,6 +521,9 @@ function validateEdgeEntry(
   }
   if (entry.endArrowhead !== undefined) {
     edge.endArrowhead = entry.endArrowhead as "none" | "arrow";
+  }
+  if (bendPoints !== null) {
+    edge.bendPoints = bendPoints;
   }
   return edge;
 }
@@ -750,7 +803,13 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
               "cornerRounding",
               "fill",
             ]
-          : ["label", "colorToken", "startArrowhead", "endArrowhead"];
+          : [
+              "label",
+              "colorToken",
+              "startArrowhead",
+              "endArrowhead",
+              "bendPoints",
+            ];
       if (Object.keys(changes).length > 0 && hasOnlyKeys(changes, keys)) {
         const {
           label,
@@ -761,6 +820,7 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
           cornerRounding,
           startArrowhead,
           endArrowhead,
+          bendPoints,
         } = changes;
         const patch: {
           label?: string;
@@ -772,6 +832,7 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
           fill?: DiagramShapeFill | null;
           startArrowhead?: "none" | "arrow" | null;
           endArrowhead?: "none" | "arrow" | null;
+          bendPoints?: DiagramBendPoint[] | null;
         } = {};
         if (kind === "node.patch" && Object.hasOwn(changes, "fill")) {
           const { fill } = changes;
@@ -821,6 +882,21 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
           }
           patch.endArrowhead = endArrowhead as "none" | "arrow" | null;
         }
+        if (kind === "edge.patch" && Object.hasOwn(changes, "bendPoints")) {
+          if (bendPoints === null) {
+            patch.bendPoints = null;
+          } else {
+            const validated = validateBendPoints(
+              bendPoints,
+              "bendPoints",
+              errors,
+            );
+            if (!validated) {
+              throw new InvalidDiagramMutationError();
+            }
+            patch.bendPoints = validated;
+          }
+        }
         if (kind === "node.patch" && Object.hasOwn(changes, "position")) {
           if (
             !isRecord(position) ||
@@ -869,6 +945,7 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
           colorToken?: string | null;
           startArrowhead?: "none" | "arrow" | null;
           endArrowhead?: "none" | "arrow" | null;
+          bendPoints?: DiagramBendPoint[] | null;
         } = {};
         if (patch.colorToken !== undefined) {
           edgeChanges.colorToken = patch.colorToken;
@@ -883,6 +960,9 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
         }
         if (patch.endArrowhead !== undefined) {
           edgeChanges.endArrowhead = patch.endArrowhead;
+        }
+        if (patch.bendPoints !== undefined) {
+          edgeChanges.bendPoints = patch.bendPoints;
         }
         return {
           opId,

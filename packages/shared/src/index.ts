@@ -77,6 +77,8 @@ export const diagramLimits = {
   // Bounded corner rounding scale for shape outlines; 0 is sharp.
   cornerRoundingMin: 0,
   cornerRoundingMax: 100,
+  // Manual connection routes store a bounded ordered list of bend points.
+  maxBendPoints: 32,
   // PostgreSQL integer maximum minus one, leaving room for the next version.
   maxExpectedVersion: 2_147_483_646,
 } as const;
@@ -192,6 +194,12 @@ export const diagramEdgeDefaults = {
 
 export type DiagramEdgeArrowhead = "none" | "arrow";
 
+/** One manual bend point in diagram coordinates. */
+export type DiagramBendPoint = {
+  x: number;
+  y: number;
+};
+
 export type DiagramEdge = {
   id: string;
   source: string;
@@ -205,6 +213,8 @@ export type DiagramEdge = {
   startArrowhead?: DiagramEdgeArrowhead;
   /** Optional arrowhead at the target endpoint; absent means none. */
   endArrowhead?: DiagramEdgeArrowhead;
+  /** Optional ordered manual route; absent keeps the automatic curve. */
+  bendPoints?: DiagramBendPoint[];
 };
 
 export type DiagramDocument = {
@@ -464,6 +474,8 @@ type DiagramOperationPayloads = {
       colorToken?: string | null;
       startArrowhead?: DiagramEdgeArrowhead | null;
       endArrowhead?: DiagramEdgeArrowhead | null;
+      /** Provide an ordered list to replace the route; null clears it. */
+      bendPoints?: DiagramBendPoint[] | null;
     };
   };
   "edge.delete": { id: string };

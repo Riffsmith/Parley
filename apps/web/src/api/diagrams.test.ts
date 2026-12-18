@@ -537,6 +537,60 @@ describe("diagram nested retrieval API", () => {
     }
   });
 
+  test("parses bend points on diagram edges and rejects invalid or excessive lists", async () => {
+    const bendPoints = [
+      { x: 220, y: 40 },
+      { x: 260, y: 140 },
+    ];
+    const edge = {
+      id: "edge-1",
+      source: "node-1",
+      target: "node-2",
+      label: "Yes",
+      colorToken: "accent",
+      sourceSide: "left",
+      targetSide: "left",
+      bendPoints,
+    };
+    const responseFor = (candidate: Record<string, unknown>) =>
+      jsonResponse({
+        diagram: {
+          ...DIAGRAM_SUMMARY,
+          version: 3,
+          document: {
+            ...EMPTY_DOCUMENT,
+            version: 3,
+            nodes: DOCUMENT_WITH_ELEMENTS.nodes,
+            edges: [candidate],
+          },
+        },
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => responseFor(edge)),
+    );
+    const valid = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.data.diagram.document.edges).toEqual([edge]);
+    }
+
+    for (const invalid of [
+      [],
+      null,
+      [{ x: Number.NaN, y: 0 }],
+      [{ x: 1_000_001, y: 0 }],
+      [{ x: 0, y: 0, extra: true }],
+      Array.from({ length: 33 }, (_, index) => ({ x: index, y: 0 })),
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => responseFor({ ...edge, bendPoints: invalid })),
+      );
+      expect((await getDiagram(WORKSPACE_ID, DIAGRAM_ID)).ok).toBe(false);
+    }
+  });
+
   test("accepts Diamond, Parallelogram and corner rounding and rejects invalid values", async () => {
     const validNodes = [
       {
