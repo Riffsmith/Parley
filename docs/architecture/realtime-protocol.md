@@ -101,17 +101,19 @@ The envelope is sanitized and consistent with the HTTP API. Ordinary rejected ed
 
 The operation envelope is exactly `{opId, kind, payload}`. Operation IDs are 1–128 characters from `A–Z a–z 0–9 _ -`; clients generate fresh IDs and preserve them on retry. The authenticated caller supplies actor, workspace and diagram separately. Operations carry no expected version, and each new acceptance advances the current locked version by one. HTTP Save retains its expected-version check.
 
-| Kind          | Payload                                                                                |
-| ------------- | -------------------------------------------------------------------------------------- |
-| `node.create` | `{node}` with a complete v1 node                                                       |
-| `node.move`   | `{id, position: {x, y}}` after drag completion                                         |
-| `node.patch`  | `{id, changes}` with one or more of `label`, `shape`, `colorToken`, `position`, `size` |
-| `node.delete` | `{id}`                                                                                 |
-| `edge.create` | `{edge}` with a complete v1 edge                                                       |
-| `edge.patch`  | `{id, changes}` with one or more of `label`, `colorToken`                              |
-| `edge.delete` | `{id}`                                                                                 |
+| Kind          | Payload                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| `node.create` | `{node}` with a complete v1 node                                                               |
+| `node.move`   | `{id, position: {x, y}}` after drag completion                                                 |
+| `node.patch`  | `{id, changes}` with one or more of `label`, `shape`, `colorToken`, `position`, `size`, `fill` |
+| `node.delete` | `{id}`                                                                                         |
+| `edge.create` | `{edge}` with a complete v1 edge                                                               |
+| `edge.patch`  | `{id, changes}` with one or more of `label`, `colorToken`                                      |
+| `edge.delete` | `{id}`                                                                                         |
 
 Omitted patch fields stay as they were. `colorToken: null` clears an optional color. For nodes, `colorToken` is either an existing preset token or a canonical uppercase `#RRGGBB` custom border color; edge colors accept preset tokens only. Setting a preset token or `null` replaces or clears a custom node border. Empty labels are valid strings. For edge patches, `label: null` clears the optional label. Node type, element IDs and edge endpoints cannot be patched. A node's optional `size` is `{width, height}` within the shared bounds (legacy nodes without `size` keep default dimensions); `node.patch` may update `size` and `position` together as one atomic geometry change, and it never touches omitted fields such as `label`. A missing target (including repeated delete under a fresh op ID), a missing endpoint or a currently occupied element ID is a conflict. Node delete removes incident edges atomically. Clients must generate fresh element IDs and never reuse retired IDs, as with full-document saves.
+
+Shape-only `node.patch` accepts `fill` as `"none"`, a known fill preset, a canonical uppercase opaque `#RRGGBB`, or `null` to remove the setting and restore Solid/Default. A Fill change merges under the same write lock as border and geometry edits and preserves every omitted field. See the [diagram document contract](diagram-document.md).
 
 The durable receipt contains the canonical operation and its accepted version. Object key order does not affect replay equality. Access is checked before receipt lookup. Exact replays return the original version and operation with a replay indicator, even if subsequent edits removed the target. The canonical delete operation implies the same incident-edge cleanup on peers. The transport acknowledges a replay without broadcasting it again.
 

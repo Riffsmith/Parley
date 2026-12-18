@@ -1856,6 +1856,7 @@ export function DiagramEditorPage({
               <NodeResizeContext.Provider value={resizeContext}>
                 <ReactFlow<ParleyNode, ParleyEdge>
                   nodes={presentedNodes}
+                  elevateNodesOnSelect={false}
                   edges={presentedEdges}
                   onSelectionChange={handlePresenceSelection}
                   nodeTypes={nodeTypes}

@@ -1,3 +1,4 @@
+import { isShapeFill } from "@parley/shared";
 import type { DiagramEdge, DiagramNode } from "@parley/shared";
 import type { DiagramOperationInput } from "../realtime/index.ts";
 import type { ParleyEdge, ParleyNode } from "./document.ts";
@@ -99,6 +100,18 @@ export function nodePropertyIntent(
       payload: { id: node.id, changes: { label: edit.value } },
     };
   }
+  if (edit.field === "fill") {
+    if (
+      node.type !== "shape" ||
+      (edit.value !== null && !isShapeFill(edit.value)) ||
+      (node.fill ?? null) === edit.value
+    )
+      return null;
+    return {
+      kind: "node.patch",
+      payload: { id: node.id, changes: { fill: edit.value } },
+    };
+  }
   if (edit.field === "shape") {
     if (node.type !== "shape" || node.shape === edit.value) {
       return null;
@@ -145,7 +158,11 @@ export function edgePropertyIntent(
   edge: DiagramEdge,
   edit: PropertyEdit,
 ): DiagramOperationInput | null {
-  if (edit.field === "shape" || edit.field === "cornerRounding") {
+  if (
+    edit.field === "shape" ||
+    edit.field === "cornerRounding" ||
+    edit.field === "fill"
+  ) {
     return null;
   }
   if (edit.field === "startArrowhead" || edit.field === "endArrowhead") {

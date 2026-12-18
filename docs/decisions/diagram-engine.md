@@ -18,3 +18,5 @@ Date: 2026-12-15
 **Reconsider when.** Verified blocker for mandatory editing.
 
 **Related.** [Technical contract](../architecture/diagram-document.md).
+
+**Shape stacking and hit testing.** Live nodes paint in document array order. React Flow selection elevation is disabled so clicking a shape preserves that order. A viewport portal renders selected shape outlines and resize controls. Its empty area passes pointer events through. Unfilled shape wrappers delegate pointer hits to the outline, label, and interactive handles so nodes under the empty area stay reachable. Fill and node ordering use the existing diagram document and revision snapshot.

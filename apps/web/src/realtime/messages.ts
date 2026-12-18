@@ -1,5 +1,6 @@
 import {
   authLimits,
+  isShapeFill,
   diagramLimits,
   type Participant,
   type DiagramDocument,
@@ -168,7 +169,7 @@ function parseNode(value: unknown): DiagramNode | null {
   }
   const allowedKeys = ["id", "type", "position", "label", "colorToken", "size"];
   if (value.type === "shape") {
-    allowedKeys.push("shape", "cornerRounding");
+    allowedKeys.push("shape", "cornerRounding", "fill");
   }
   if (!hasOnlyKeys(value, allowedKeys)) {
     return null;
@@ -206,6 +207,10 @@ function parseNode(value: unknown): DiagramNode | null {
       }
       node.cornerRounding = value.cornerRounding;
     }
+  }
+  if (value.fill !== undefined) {
+    if (!isShapeFill(value.fill)) return null;
+    node.fill = value.fill;
   }
   if (value.colorToken !== undefined) {
     if (!isNodeColorToken(value.colorToken)) {
@@ -323,6 +328,7 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
   position?: DiagramNode["position"];
   size?: DiagramNodeSize;
   cornerRounding?: number | null;
+  fill?: NonNullable<DiagramNode["fill"]> | null;
 } | null {
   if (
     !hasOnlyKeys(value, [
@@ -332,6 +338,7 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
       "position",
       "size",
       "cornerRounding",
+      "fill",
     ])
   ) {
     return null;
@@ -347,6 +354,7 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
     position?: DiagramNode["position"];
     size?: DiagramNodeSize;
     cornerRounding?: number | null;
+    fill?: NonNullable<DiagramNode["fill"]> | null;
   } = {};
   if (Object.hasOwn(value, "label")) {
     if (!isLabel(value.label)) {
@@ -388,6 +396,10 @@ function parseNodePatchChanges(value: Record<string, unknown>): {
       return null;
     }
     changes.cornerRounding = value.cornerRounding as number | null;
+  }
+  if (Object.hasOwn(value, "fill")) {
+    if (value.fill !== null && !isShapeFill(value.fill)) return null;
+    changes.fill = value.fill;
   }
   return changes;
 }

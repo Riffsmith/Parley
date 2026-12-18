@@ -104,6 +104,10 @@ function colorTokenLabel(token: string | undefined): string {
   return COLOR_TOKEN_LABELS[token] ?? token;
 }
 
+function fillLabel(fill: DiagramNode["fill"]): string {
+  return fill === "none" ? "None" : `Solid (${colorTokenLabel(fill)})`;
+}
+
 function positionLabel(position: DiagramNode["position"]): string {
   return `(${position.x}, ${position.y})`;
 }
@@ -265,6 +269,14 @@ function diffNode(
     });
   }
   if (before.type === "shape" && after.type === "shape") {
+    if (before.fill !== after.fill) {
+      fields.push({
+        field: "fill",
+        label: "Fill",
+        before: fillLabel(before.fill),
+        after: fillLabel(after.fill),
+      });
+    }
     const beforeRounding = normalizedRounding(before);
     const afterRounding = normalizedRounding(after);
     if (beforeRounding !== afterRounding) {

@@ -145,6 +145,26 @@ export type DiagramNodeSize = {
   height: number;
 };
 
+export const shapeFillPresets = [
+  "accent",
+  "success",
+  "warning",
+  "danger",
+  "text-secondary",
+] as const;
+
+export type DiagramShapeFill =
+  "none" | (typeof shapeFillPresets)[number] | `#${string}`;
+
+export function isShapeFill(value: unknown): value is DiagramShapeFill {
+  return (
+    typeof value === "string" &&
+    (value === "none" ||
+      shapeFillPresets.some((preset) => preset === value) ||
+      (value.length === 7 && /^#[0-9A-F]{6}$/.test(value)))
+  );
+}
+
 export type DiagramNode = {
   id: string;
   type: DiagramNodeType;
@@ -156,6 +176,7 @@ export type DiagramNode = {
   size?: DiagramNodeSize;
   /** 0-100 corner rounding for Rectangle, Diamond and Parallelogram. */
   cornerRounding?: number;
+  fill?: DiagramShapeFill;
 };
 
 export type DiagramEdgeArrowhead = "none" | "arrow";
@@ -418,6 +439,7 @@ type DiagramOperationPayloads = {
     > & {
       colorToken?: string | null;
       cornerRounding?: number | null;
+      fill?: DiagramShapeFill | null;
     };
   };
   "node.delete": { id: string };

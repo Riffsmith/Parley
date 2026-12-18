@@ -1619,4 +1619,55 @@ describe("named diagram revisions (S9A)", () => {
       (afterDetail.json() as { revision: DiagramRevisionDetail }).revision,
     ).toEqual(after);
   });
+
+  test("saved revisions retain legacy and captured fill after a later edit", async () => {
+    const { owner, member, workspace, diagram } = await collaboratorFixture();
+    const capture = async (name: string) => {
+      const response = await captureRevision(
+        owner.cookie,
+        workspace.id,
+        diagram.id,
+        { name },
+      );
+      expect(response.statusCode).toBe(201);
+      return response.json<{ revision: DiagramRevisionDetail }>().revision;
+    };
+    const before = await capture("Before fill");
+    const node = before.document.nodes.find((entry) => entry.type === "shape")!;
+    expect(node.fill).toBeUndefined();
+    const patch = (fill: string, opId: string) =>
+      applyDiagramOperation(
+        database.db,
+        {
+          diagramId: diagram.id,
+          actorId: member.user.id,
+          workspaceId: workspace.id,
+        },
+        {
+          opId,
+          kind: "node.patch",
+          payload: { id: node.id, changes: { fill } },
+        },
+      );
+    await patch("#12A4D9", "solid-fill");
+    const after = await capture("After fill");
+    await patch("none", "no-fill");
+    for (const [snapshot, fill] of [
+      [before, undefined],
+      [after, "#12A4D9"],
+    ] as const) {
+      const response = await getRevision(
+        member.cookie,
+        workspace.id,
+        diagram.id,
+        snapshot.id,
+      );
+      expect(response.statusCode).toBe(200);
+      const { revision } = response.json<{ revision: DiagramRevisionDetail }>();
+      expect(
+        revision.document.nodes.find((entry) => entry.id === node.id)?.fill,
+      ).toBe(fill);
+      expect(revision).toEqual(snapshot);
+    }
+  });
 });

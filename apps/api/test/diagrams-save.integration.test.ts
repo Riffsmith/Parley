@@ -1499,4 +1499,87 @@ describe("committed diagram operations", () => {
       reloaded.json<{ diagram: DiagramDetail }>().diagram.document,
     ).toEqual(row.document);
   });
+
+  test("round-trips shape fill and rejects invalid or non-shape fill", async () => {
+    const { workspace, owner, start, apply, read } = await fixture();
+    const nodes: DiagramNode[] = [
+      {
+        id: "area",
+        type: "shape",
+        shape: "rectangle",
+        position: { x: 1, y: 2 },
+        label: "Area",
+        colorToken: "danger",
+        cornerRounding: 35,
+        fill: "none",
+      },
+      {
+        id: "inner",
+        type: "shape",
+        shape: "ellipse",
+        position: { x: 20, y: 20 },
+        label: "Inner",
+        fill: "#12A4D9",
+      },
+      { id: "text", type: "text", position: { x: 0, y: 0 }, label: "Caption" },
+    ];
+    const response = await saveDiagram(owner.cookie, workspace.id, start.id, {
+      schemaVersion: 1,
+      version: start.version,
+      nodes,
+      edges: [],
+    });
+    expect(response.statusCode).toBe(200);
+    const stored = await read();
+    expect(stored.document.nodes).toEqual(nodes);
+    for (const fill of [
+      "none",
+      "accent",
+      "success",
+      "warning",
+      "danger",
+      "text-secondary",
+      "#A1B2C3",
+    ]) {
+      await apply({
+        opId: `accept-${fill.replace("#", "")}`,
+        kind: "node.patch",
+        payload: { id: "area", changes: { fill } },
+      });
+    }
+    for (const [id, fill] of [
+      ["area", "#12345678"],
+      ["area", "legacy-blue"],
+      ["area", "#aabbcc"],
+      ["text", "accent"],
+    ]) {
+      const invalidSave = await saveDiagram(
+        owner.cookie,
+        workspace.id,
+        start.id,
+        {
+          ...(await read()).document,
+          nodes: nodes.map((node) =>
+            node.id === id ? { ...node, fill: fill as never } : node,
+          ),
+        },
+      );
+      expect(invalidSave.statusCode).toBe(400);
+      await expect(
+        apply({
+          opId: "invalid-fill",
+          kind: "node.patch",
+          payload: { id, changes: { fill } },
+        }),
+      ).rejects.toBeInstanceOf(InvalidDiagramMutationError);
+    }
+    await apply({
+      opId: "reset-fill",
+      kind: "node.patch",
+      payload: { id: "area", changes: { fill: null } },
+    });
+    const expected = { ...nodes[0] };
+    delete expected.fill;
+    expect((await read()).document.nodes[0]).toEqual(expected);
+  });
 });

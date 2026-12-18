@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type Ref, type RefObject } from "react";
-import { diagramLimits, type DiagramDocument } from "@parley/shared";
+import {
+  diagramLimits,
+  isShapeFill,
+  type DiagramDocument,
+} from "@parley/shared";
 import {
   CUSTOM_COLOR_SELECT_VALUE,
   borderColorDraftValue,
@@ -203,8 +207,14 @@ function PropertyFields({
     createPropertyTextState(externalLabel),
   );
   const selectRef = useRef<HTMLSelectElement>(null);
+  const fillSelectRef = useRef<HTMLSelectElement>(null);
+  const fill = nodeData?.fill;
+  const fillColor = fill === "none" ? "" : (fill ?? "");
   const hexInputRef = useRef<HTMLInputElement>(null);
-  const [customOpen, setCustomOpen] = useState(false);
+  const [customTarget, setCustomTarget] = useState<"border" | "fill" | null>(
+    null,
+  );
+  const customOpen = customTarget !== null;
   const [customDraft, setCustomDraft] = useState<BorderColorDraft>(() =>
     createBorderColorDraft(isCustomColor ? color : undefined),
   );
@@ -316,7 +326,11 @@ function PropertyFields({
     if (customOpen) {
       hexInputRef.current?.focus();
     }
-  }, [customOpen]);
+  }, [customTarget, customOpen]);
+
+  useEffect(() => {
+    if (fill === "none" && customTarget === "fill") setCustomTarget(null);
+  }, [fill, customTarget]);
 
   function commitLabel(suspended = false): void {
     if (locked) {
@@ -331,44 +345,53 @@ function PropertyFields({
     }
   }
 
-  function resetCustomDraft(): void {
-    setCustomDraft(createBorderColorDraft(isCustomColor ? color : undefined));
-  }
-
-  function openCustomPicker(): void {
-    resetCustomDraft();
-    setCustomOpen(true);
+  function openCustomPicker(target: "border" | "fill"): void {
+    const current = target === "fill" ? fillColor : color;
+    setCustomDraft(
+      createBorderColorDraft(
+        isCanonicalHexColor(current) ? current : undefined,
+      ),
+    );
+    setCustomTarget(target);
   }
 
   function closeCustomPicker(returnFocus: boolean): void {
-    setCustomOpen(false);
-    resetCustomDraft();
+    setCustomTarget(null);
     if (returnFocus) {
-      selectRef.current?.focus();
+      if (customTarget === "fill") fillSelectRef.current?.focus();
+      else selectRef.current?.focus();
     }
   }
 
   function applyCustomColor(): void {
-    if (locked) {
+    if (locked || customTarget === null) {
       return;
     }
     const value = borderColorDraftValue(customDraft);
     if (value === null) {
       return;
     }
-    if (value === color || update({ field: "color", value })) {
-      closeCustomPicker(true);
-    }
+    const applied =
+      customTarget === "fill"
+        ? isShapeFill(value) &&
+          (value === fillColor || update({ field: "fill", value }))
+        : value === color || update({ field: "color", value });
+    if (applied) closeCustomPicker(true);
   }
 
-  function handleColorSelectChange(value: string): void {
+  function handleColorSelectChange(
+    target: "border" | "fill",
+    value: string,
+  ): void {
     if (value === CUSTOM_COLOR_SELECT_VALUE) {
-      openCustomPicker();
+      openCustomPicker(target);
       return;
     }
-    setCustomOpen(false);
-    resetCustomDraft();
-    update({ field: "color", value });
+    closeCustomPicker(false);
+    if (target === "border") update({ field: "color", value });
+    else if (value === "" || isShapeFill(value)) {
+      update({ field: "fill", value: value === "" ? null : value });
+    }
   }
 
   const draftValue = borderColorDraftValue(customDraft);
@@ -397,6 +420,150 @@ function PropertyFields({
       value: customDraft.blueInput,
     },
   ];
+
+  const customPicker = customOpen ? (
+    <form
+      role="group"
+      aria-label={
+        customTarget === "fill" ? "Custom fill color" : "Custom border color"
+      }
+      noValidate
+      className="mt-2 grid gap-2 rounded-control border border-border-subtle bg-surface-panel p-2"
+      onKeyDown={(event) => {
+        keepDeletionInInspector(event);
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeCustomPicker(true);
+        }
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        applyCustomColor();
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="h-7 w-7 shrink-0 rounded-control border border-border-control"
+          style={{ backgroundColor: customDraft.color }}
+        />
+        <label className="flex min-w-0 flex-1 items-center gap-2 text-helper text-text-secondary">
+          <span>Picker</span>
+          <input
+            type="color"
+            aria-label="Choose color"
+            value={customDraft.color.toLowerCase()}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setCustomDraft((current) =>
+                setBorderColorFromNative(current, value),
+              );
+            }}
+            className="parley-input h-8 w-12 shrink-0 p-0.5"
+          />
+        </label>
+      </div>
+      <div>
+        <label htmlFor="diagram-property-border-hex" className="parley-label">
+          HEX
+        </label>
+        <input
+          id="diagram-property-border-hex"
+          ref={hexInputRef}
+          type="text"
+          className="parley-input mt-1 font-mono"
+          value={customDraft.hexInput}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="#12A4D9"
+          aria-invalid={customDraft.hexError !== null}
+          aria-describedby={
+            customDraft.hexError !== null
+              ? "diagram-property-border-hex-error"
+              : undefined
+          }
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setCustomDraft((current) => changeBorderColorHex(current, value));
+          }}
+        />
+        {customDraft.hexError !== null ? (
+          <p
+            id="diagram-property-border-hex-error"
+            role="alert"
+            className="mt-1 text-helper text-danger"
+          >
+            {customDraft.hexError}
+          </p>
+        ) : null}
+      </div>
+      <div role="group" aria-labelledby="diagram-property-border-rgb-label">
+        <p id="diagram-property-border-rgb-label" className="parley-label">
+          RGB
+        </p>
+        <div className="mt-1 grid grid-cols-3 gap-2">
+          {rgbFields.map((field) => (
+            <div key={field.channel} className="min-w-0">
+              <label
+                htmlFor={`diagram-property-border-${field.channel}`}
+                className="block text-helper text-text-secondary"
+              >
+                {field.label}
+              </label>
+              <input
+                id={`diagram-property-border-${field.channel}`}
+                type="text"
+                inputMode="numeric"
+                aria-label={field.name}
+                className="parley-input px-2"
+                value={field.value}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={customDraft.rgbError !== null}
+                aria-describedby={
+                  customDraft.rgbError !== null
+                    ? "diagram-property-border-rgb-error"
+                    : undefined
+                }
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setCustomDraft((current) =>
+                    changeBorderColorChannel(current, field.channel, value),
+                  );
+                }}
+              />
+            </div>
+          ))}
+        </div>
+        {customDraft.rgbError !== null ? (
+          <p
+            id="diagram-property-border-rgb-error"
+            role="alert"
+            className="mt-1 text-helper text-danger"
+          >
+            {customDraft.rgbError}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          className="parley-button parley-button--primary parley-button--auto h-8"
+          disabled={locked || draftValue === null}
+        >
+          Apply
+        </button>
+        <button
+          type="button"
+          onClick={() => closeCustomPicker(true)}
+          className="parley-button parley-button--secondary parley-button--auto h-8"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  ) : null;
 
   return (
     <fieldset disabled={locked} className="mt-2 grid min-w-0 gap-3">
@@ -556,6 +723,63 @@ function PropertyFields({
           </p>
         </div>
       ) : null}
+      {nodeType === "shape" ? (
+        <div className="grid gap-2">
+          <label className="parley-label">
+            Fill
+            <select
+              className="parley-input mt-1"
+              value={fill === "none" ? "none" : "solid"}
+              onChange={(event) => {
+                closeCustomPicker(false);
+                update({
+                  field: "fill",
+                  value: event.currentTarget.value === "none" ? "none" : null,
+                });
+              }}
+            >
+              <option value="none">None</option>
+              <option value="solid">Solid</option>
+            </select>
+          </label>
+          {fill !== "none" ? (
+            <div>
+              <label
+                htmlFor="diagram-property-fill-color"
+                className="parley-label"
+              >
+                Fill color
+              </label>
+              <select
+                id="diagram-property-fill-color"
+                ref={fillSelectRef}
+                className="parley-input mt-1"
+                value={
+                  customTarget === "fill"
+                    ? CUSTOM_COLOR_SELECT_VALUE
+                    : fillColor
+                }
+                onChange={(event) =>
+                  handleColorSelectChange("fill", event.currentTarget.value)
+                }
+              >
+                {Object.entries(propertyColors).map(([token, name]) => (
+                  <option key={token} value={token}>
+                    {name}
+                  </option>
+                ))}
+                {isCanonicalHexColor(fillColor) ? (
+                  <option
+                    value={fillColor}
+                  >{`Custom color (${fillColor})`}</option>
+                ) : null}
+                <option value={CUSTOM_COLOR_SELECT_VALUE}>Custom color…</option>
+              </select>
+              {customTarget === "fill" ? customPicker : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {nodeType !== "text" ? (
         <div>
           <label htmlFor="diagram-property-color" className="parley-label">
@@ -565,9 +789,11 @@ function PropertyFields({
             id="diagram-property-color"
             ref={selectRef}
             className="parley-input mt-1"
-            value={customOpen ? CUSTOM_COLOR_SELECT_VALUE : color}
+            value={
+              customTarget === "border" ? CUSTOM_COLOR_SELECT_VALUE : color
+            }
             onChange={(event) =>
-              handleColorSelectChange(event.currentTarget.value)
+              handleColorSelectChange("border", event.currentTarget.value)
             }
           >
             {Object.entries(propertyColors).map(([token, name]) => (
@@ -586,164 +812,7 @@ function PropertyFields({
               <option value={CUSTOM_COLOR_SELECT_VALUE}>Custom color…</option>
             ) : null}
           </select>
-          {customOpen && isNode ? (
-            <form
-              role="group"
-              aria-label="Custom border color"
-              noValidate
-              className="mt-2 grid gap-2 rounded-control border border-border-subtle bg-surface-panel p-2"
-              onKeyDown={(event) => {
-                keepDeletionInInspector(event);
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  closeCustomPicker(true);
-                }
-              }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                applyCustomColor();
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className="h-7 w-7 shrink-0 rounded-control border border-border-control"
-                  style={{ backgroundColor: customDraft.color }}
-                />
-                <label className="flex min-w-0 flex-1 items-center gap-2 text-helper text-text-secondary">
-                  <span>Picker</span>
-                  <input
-                    type="color"
-                    aria-label="Choose color"
-                    value={customDraft.color.toLowerCase()}
-                    onChange={(event) =>
-                      setCustomDraft((current) =>
-                        setBorderColorFromNative(
-                          current,
-                          event.currentTarget.value,
-                        ),
-                      )
-                    }
-                    className="parley-input h-8 w-12 shrink-0 p-0.5"
-                  />
-                </label>
-              </div>
-              <div>
-                <label
-                  htmlFor="diagram-property-border-hex"
-                  className="parley-label"
-                >
-                  HEX
-                </label>
-                <input
-                  id="diagram-property-border-hex"
-                  ref={hexInputRef}
-                  type="text"
-                  className="parley-input mt-1 font-mono"
-                  value={customDraft.hexInput}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="#12A4D9"
-                  aria-invalid={customDraft.hexError !== null}
-                  aria-describedby={
-                    customDraft.hexError !== null
-                      ? "diagram-property-border-hex-error"
-                      : undefined
-                  }
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    setCustomDraft((current) =>
-                      changeBorderColorHex(current, value),
-                    );
-                  }}
-                />
-                {customDraft.hexError !== null ? (
-                  <p
-                    id="diagram-property-border-hex-error"
-                    role="alert"
-                    className="mt-1 text-helper text-danger"
-                  >
-                    {customDraft.hexError}
-                  </p>
-                ) : null}
-              </div>
-              <div
-                role="group"
-                aria-labelledby="diagram-property-border-rgb-label"
-              >
-                <p
-                  id="diagram-property-border-rgb-label"
-                  className="parley-label"
-                >
-                  RGB
-                </p>
-                <div className="mt-1 grid grid-cols-3 gap-2">
-                  {rgbFields.map((field) => (
-                    <div key={field.channel} className="min-w-0">
-                      <label
-                        htmlFor={`diagram-property-border-${field.channel}`}
-                        className="block text-helper text-text-secondary"
-                      >
-                        {field.label}
-                      </label>
-                      <input
-                        id={`diagram-property-border-${field.channel}`}
-                        type="text"
-                        inputMode="numeric"
-                        aria-label={field.name}
-                        className="parley-input px-2"
-                        value={field.value}
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-invalid={customDraft.rgbError !== null}
-                        aria-describedby={
-                          customDraft.rgbError !== null
-                            ? "diagram-property-border-rgb-error"
-                            : undefined
-                        }
-                        onChange={(event) => {
-                          const value = event.currentTarget.value;
-                          setCustomDraft((current) =>
-                            changeBorderColorChannel(
-                              current,
-                              field.channel,
-                              value,
-                            ),
-                          );
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
-                {customDraft.rgbError !== null ? (
-                  <p
-                    id="diagram-property-border-rgb-error"
-                    role="alert"
-                    className="mt-1 text-helper text-danger"
-                  >
-                    {customDraft.rgbError}
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  className="parley-button parley-button--primary parley-button--auto h-8"
-                  disabled={locked || draftValue === null}
-                >
-                  Apply
-                </button>
-                <button
-                  type="button"
-                  onClick={() => closeCustomPicker(true)}
-                  className="parley-button parley-button--secondary parley-button--auto h-8"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          ) : null}
+          {customTarget === "border" ? customPicker : null}
         </div>
       ) : null}
     </fieldset>

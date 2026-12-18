@@ -1,5 +1,7 @@
 import {
   diagramLimits,
+  isShapeFill,
+  type DiagramShapeFill,
   type DiagramDocument,
   type DiagramEdge,
   type DiagramEdgeArrowhead,
@@ -31,6 +33,7 @@ export type ParleyNodeData = {
   colorToken?: string;
   size?: DiagramNodeSize;
   cornerRounding?: number;
+  fill?: DiagramShapeFill;
 };
 
 export type ParleyNode = Node<ParleyNodeData, "parley">;
@@ -99,6 +102,12 @@ export function colorForNodeToken(
   return token !== undefined && isCanonicalHexColor(token) ? token : undefined;
 }
 
+export function shapeFillPaint(fill: DiagramShapeFill | undefined): string {
+  return fill === "none"
+    ? "none"
+    : (colorForNodeToken(fill) ?? "var(--color-surface-panel)");
+}
+
 export function toFlowNode(node: DiagramNode): ParleyNode {
   const data: ParleyNodeData = {
     label: node.label,
@@ -107,6 +116,7 @@ export function toFlowNode(node: DiagramNode): ParleyNode {
   if (node.shape !== undefined) {
     data.shape = node.shape;
   }
+  if (node.fill !== undefined) data.fill = node.fill;
   if (node.colorToken !== undefined) {
     data.colorToken = node.colorToken;
   }
@@ -122,6 +132,9 @@ export function toFlowNode(node: DiagramNode): ParleyNode {
     position: { x: node.position.x, y: node.position.y },
     data,
   };
+  if (node.type === "shape" && node.fill === "none") {
+    flowNode.style = { pointerEvents: "none" };
+  }
   // React Flow reads top-level width/height for the wrapper box. Canonical
   // size stays in data.size so measured or interaction state is never saved.
   if (node.size !== undefined) {
@@ -268,6 +281,9 @@ function toDiagramNode(node: ParleyNode): DiagramNode {
     ) {
       diagramNode.cornerRounding = node.data.cornerRounding;
     }
+  }
+  if (node.data.nodeType === "shape" && node.data.fill !== undefined) {
+    diagramNode.fill = node.data.fill;
   }
   if (typeof node.data.colorToken === "string") {
     diagramNode.colorToken = node.data.colorToken;
@@ -493,6 +509,12 @@ export function documentValidationMessage(
       }
     } else if (node.shape !== undefined) {
       return "Only shape nodes can have a shape variant.";
+    }
+    if (
+      node.fill !== undefined &&
+      (node.type !== "shape" || !isShapeFill(node.fill))
+    ) {
+      return "A shape fill is invalid.";
     }
     if (node.type !== "shape" && node.cornerRounding !== undefined) {
       return "Only shape nodes can have corner rounding.";

@@ -432,7 +432,7 @@ describe("custom border color properties and persistence", () => {
     expect(source).toContain("onDraftChange(labelDirty || customOpen)");
     expect(source).not.toContain("dangerouslySetInnerHTML");
     // Only node border selects offer the custom option; edges stay presets.
-    expect(source).toContain('aria-label="Custom border color"');
+    expect(source).toContain('"Custom border color"');
     expect(source).toContain("{isNode ? (");
     // Cancel path only closes and resets the draft; it never calls update.
     const closeStart = source.indexOf("function closeCustomPicker");

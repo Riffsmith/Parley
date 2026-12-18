@@ -1,5 +1,6 @@
 import {
   diagramLimits,
+  isShapeFill,
   type CreateDiagramRequest,
   type DiagramDetail,
   type DiagramDocument,
@@ -103,6 +104,12 @@ function parseDiagramNode(value: unknown): DiagramNode {
       throw new Error("Invalid diagram node color");
     }
     node.colorToken = value.colorToken;
+  }
+  if (value.fill !== undefined) {
+    if (node.type !== "shape" || !isShapeFill(value.fill)) {
+      throw new Error("Invalid node fill");
+    }
+    node.fill = value.fill;
   }
   return node;
 }

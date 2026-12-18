@@ -1321,4 +1321,60 @@ describe("live editor controller against the real S5B server", () => {
       ownerFinal.confirmed!.document.edges[0],
     );
   });
+
+  test("two clients merge fill and border edits from the same base version", async () => {
+    const { owner, member, workspace, start } = await fixture();
+    const first = createEditor(
+      owner.user.id,
+      owner.cookie,
+      workspace.id,
+      start.id,
+    );
+    const second = createEditor(
+      member.user.id,
+      member.cookie,
+      workspace.id,
+      start.id,
+    );
+    editors.push(first, second);
+    first.start();
+    second.start();
+    await Promise.all([waitForReady(first, 2), waitForReady(second, 2)]);
+    const node = start.document.nodes[0]!;
+    expect(
+      first.enqueue(
+        nodePropertyIntent(node, { field: "fill", value: "#12A4D9" })!,
+      ),
+    ).toBe(true);
+    expect(
+      second.enqueue(
+        nodePropertyIntent(node, { field: "color", value: "danger" })!,
+      ),
+    ).toBe(true);
+    const [firstSaved, secondSaved] = await Promise.all([
+      waitForReady(first, 4),
+      waitForReady(second, 4),
+    ]);
+    const expected = { ...node, colorToken: "danger", fill: "#12A4D9" };
+    expect(firstSaved.confirmed?.document.nodes[0]).toEqual(expected);
+    expect(secondSaved.confirmed?.document.nodes[0]).toEqual(expected);
+    expect(
+      (await readDiagram(owner.cookie, workspace.id, start.id)).document
+        .nodes[0],
+    ).toEqual(expected);
+    expect(
+      second.enqueue(
+        nodePropertyIntent(firstSaved.confirmed!.document.nodes[0]!, {
+          field: "fill",
+          value: "none",
+        })!,
+      ),
+    ).toBe(true);
+    expect((await waitForReady(first, 5)).confirmed?.document.nodes[0]).toEqual(
+      { ...expected, fill: "none" },
+    );
+    expect(
+      (await waitForReady(second, 5)).confirmed?.document.nodes[0],
+    ).toEqual({ ...expected, fill: "none" });
+  });
 });

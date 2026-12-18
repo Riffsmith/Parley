@@ -4,6 +4,7 @@ import type {
   DiagramNode,
   DiagramNodeType,
   DiagramOperation,
+  DiagramShapeFill,
 } from "@parley/shared";
 import type {
   ValidationFailure,
@@ -247,6 +248,22 @@ function validateLabel(
   return true;
 }
 
+// Mirrors the browser-safe shared fill vocabulary, checked by a drift test.
+function isShapeFill(value: unknown): value is DiagramShapeFill {
+  return (
+    typeof value === "string" &&
+    ([
+      "none",
+      "accent",
+      "success",
+      "warning",
+      "danger",
+      "text-secondary",
+    ].includes(value) ||
+      (value.length === 7 && /^#[0-9A-F]{6}$/.test(value)))
+  );
+}
+
 /** Validates one node entry and rebuilds it canonically (no extra keys). */
 function validateNodeEntry(
   entry: unknown,
@@ -261,7 +278,7 @@ function validateNodeEntry(
   // contract (UI state such as selected, data, width) is rejected.
   const allowedKeys = ["id", "type", "position", "label", "colorToken", "size"];
   if (entry.type === "shape") {
-    allowedKeys.push("shape", "cornerRounding");
+    allowedKeys.push("shape", "cornerRounding", "fill");
   }
   reportUnknownKeys(entry, allowedKeys, path, fieldErrors);
 
@@ -297,6 +314,11 @@ function validateNodeEntry(
       }
     }
   }
+  if (entry.fill !== undefined && !isShapeFill(entry.fill)) {
+    fieldErrors[`${path}.fill`] =
+      "Choose None, a preset, or an opaque HEX color.";
+    ok = false;
+  }
   if (entry.colorToken !== undefined) {
     if (
       !validateNodeColor(entry.colorToken, `${path}.colorToken`, fieldErrors)
@@ -326,6 +348,7 @@ function validateNodeEntry(
   // on any other type was already rejected as unsupported.
   if (entry.type === "shape") {
     node.shape = entry.shape as NonNullable<DiagramNode["shape"]>;
+    if (isShapeFill(entry.fill)) node.fill = entry.fill;
     if (entry.shape !== "ellipse" && entry.cornerRounding !== undefined) {
       node.cornerRounding = entry.cornerRounding as number;
     }
@@ -706,6 +729,7 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
               "position",
               "size",
               "cornerRounding",
+              "fill",
             ]
           : ["label", "colorToken", "startArrowhead", "endArrowhead"];
       if (Object.keys(changes).length > 0 && hasOnlyKeys(changes, keys)) {
@@ -726,9 +750,17 @@ export function parseDiagramOperation(input: unknown): DiagramOperation {
           position?: DiagramNode["position"];
           size?: NonNullable<DiagramNode["size"]>;
           cornerRounding?: number | null;
+          fill?: DiagramShapeFill | null;
           startArrowhead?: "none" | "arrow" | null;
           endArrowhead?: "none" | "arrow" | null;
         } = {};
+        if (kind === "node.patch" && Object.hasOwn(changes, "fill")) {
+          const { fill } = changes;
+          if (fill !== null && !isShapeFill(fill)) {
+            throw new InvalidDiagramMutationError();
+          }
+          patch.fill = fill;
+        }
         if (Object.hasOwn(changes, "colorToken")) {
           if (
             colorToken !== null &&

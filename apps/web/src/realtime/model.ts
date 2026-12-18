@@ -93,12 +93,15 @@ export function applyConfirmedOperation(
           },
         };
       } else {
-        const { colorToken, position, size, cornerRounding, ...changes } =
+        const { colorToken, position, size, cornerRounding, fill, ...changes } =
           payload.changes;
         if (changes.shape !== undefined && node.type !== "shape") {
           return null;
         }
-        if (cornerRounding !== undefined && node.type !== "shape") {
+        if (
+          (cornerRounding !== undefined || fill !== undefined) &&
+          node.type !== "shape"
+        ) {
           return null;
         }
         const updated = cloneNode(node);
@@ -122,6 +125,8 @@ export function applyConfirmedOperation(
         } else if (colorToken !== undefined) {
           updated.colorToken = colorToken;
         }
+        if (fill === null) delete updated.fill;
+        else if (fill !== undefined) updated.fill = fill;
         if (cornerRounding === null) {
           delete updated.cornerRounding;
         } else if (cornerRounding !== undefined) {

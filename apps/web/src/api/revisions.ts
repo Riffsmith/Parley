@@ -1,5 +1,6 @@
 import {
   diagramLimits,
+  isShapeFill,
   revisionLimits,
   type CreateRevisionRequest,
   type DiagramDocument,
@@ -169,6 +170,12 @@ function parseRevisionDocument(value: unknown): DiagramDocument {
     }
     if (entry.colorToken !== undefined) {
       node.colorToken = entry.colorToken;
+    }
+    if (entry.fill !== undefined) {
+      if (node.type !== "shape" || !isShapeFill(entry.fill)) {
+        throw new Error("Invalid revision node fill");
+      }
+      node.fill = entry.fill;
     }
     if (entry.cornerRounding !== undefined) {
       node.cornerRounding = entry.cornerRounding;

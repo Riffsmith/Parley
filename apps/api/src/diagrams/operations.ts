@@ -55,12 +55,15 @@ export function applyOperation(
       if (kind === "node.move") {
         nodes[index] = { ...node, position: payload.position };
       } else {
-        const { colorToken, position, size, cornerRounding, ...changes } =
+        const { colorToken, position, size, cornerRounding, fill, ...changes } =
           payload.changes;
         if (changes.shape !== undefined && node.type !== "shape") {
           throw new InvalidDiagramMutationError();
         }
-        if (cornerRounding !== undefined && node.type !== "shape") {
+        if (
+          (cornerRounding !== undefined || fill !== undefined) &&
+          node.type !== "shape"
+        ) {
           throw new InvalidDiagramMutationError();
         }
         const updated = { ...node, ...changes };
@@ -72,6 +75,8 @@ export function applyOperation(
         }
         if (colorToken === null) delete updated.colorToken;
         else if (colorToken !== undefined) updated.colorToken = colorToken;
+        if (fill === null) delete updated.fill;
+        else if (fill !== undefined) updated.fill = fill;
         if (changes.shape === "ellipse") {
           delete updated.cornerRounding;
         }

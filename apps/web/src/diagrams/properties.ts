@@ -1,5 +1,7 @@
 import {
   diagramLimits,
+  isShapeFill,
+  type DiagramShapeFill,
   type DiagramEdgeArrowhead,
   type DiagramShapeVariant,
 } from "@parley/shared";
@@ -52,6 +54,7 @@ export function diagramSelection({ nodes, edges }: FlowDiagram): Selection {
 export type PropertyTarget = { kind: "node" | "edge"; id: string };
 export type PropertyEdit =
   | { field: "label" | "color"; value: string }
+  | { field: "fill"; value: DiagramShapeFill | null }
   | { field: "shape"; value: DiagramShapeVariant }
   | { field: "cornerRounding"; value: number }
   | {
@@ -126,6 +129,30 @@ export function editDiagramProperty(
         }
         data.cornerRounding = edit.value;
         break;
+      case "fill":
+        if (
+          data.nodeType !== "shape" ||
+          (edit.value !== null && !isShapeFill(edit.value))
+        ) {
+          return draft;
+        }
+        if (edit.value === null) delete data.fill;
+        else data.fill = edit.value;
+        return {
+          ...draft,
+          nodes: draft.nodes.map((item) =>
+            item.id === node.id
+              ? {
+                  ...node,
+                  data,
+                  style: {
+                    ...node.style,
+                    pointerEvents: edit.value === "none" ? "none" : undefined,
+                  },
+                }
+              : item,
+          ),
+        };
       case "color":
         if (data.nodeType === "text") {
           return draft;
@@ -148,7 +175,11 @@ export function editDiagramProperty(
     };
   }
 
-  if (edit.field === "shape" || edit.field === "cornerRounding") {
+  if (
+    edit.field === "shape" ||
+    edit.field === "cornerRounding" ||
+    edit.field === "fill"
+  ) {
     return draft;
   }
   const edge = selection.element;

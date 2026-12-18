@@ -300,6 +300,32 @@ describe("diagram nested retrieval API", () => {
     }
   });
 
+  test("preserves validated fill on fetched shapes", async () => {
+    for (const fill of ["none", "#12A4D9", "success", "#12a4d9", "unknown"]) {
+      const shape = { ...DOCUMENT_WITH_ELEMENTS.nodes[1], type: "shape", fill };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({
+            diagram: {
+              ...DIAGRAM_SUMMARY,
+              version: 3,
+              document: {
+                ...DOCUMENT_WITH_ELEMENTS,
+                nodes: [DOCUMENT_WITH_ELEMENTS.nodes[0], shape],
+              },
+            },
+          }),
+        ),
+      );
+      const result = await getDiagram(WORKSPACE_ID, DIAGRAM_ID);
+      const valid = fill !== "#12a4d9" && fill !== "unknown";
+      expect(result.ok).toBe(valid);
+      if (result.ok)
+        expect(result.data.diagram.document.nodes[1]?.fill).toBe(fill);
+    }
+  });
+
   test("accepts Client and Load balancer nodes from a saved diagram", async () => {
     vi.stubGlobal(
       "fetch",

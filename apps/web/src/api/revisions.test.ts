@@ -35,6 +35,7 @@ const DOCUMENT: DiagramDocument = {
       position: { x: 120, y: 40 },
       label: "Firewall",
       colorToken: "danger",
+      fill: "none",
     },
   ],
   edges: [
