@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { DiagramListResponse, DiagramResponse } from "@parley/shared";
 import {
   DiagramNotFoundError,
+  ForbiddenWorkspaceActionError,
   WorkspaceNotFoundError,
 } from "../access/errors.ts";
 import type { AppConfig } from "../config.ts";
@@ -12,10 +13,13 @@ import { invalidParams, requestUser, uuidParam } from "../http.ts";
 import { DiagramVersionConflictError } from "./errors.ts";
 import {
   createDiagram,
+  deleteDiagram,
   getDiagramForUser,
   listDiagrams,
+  renameDiagram,
   saveDiagramDocument,
 } from "./service.ts";
+import type { DiagramRoomHub } from "../realtime/rooms.ts";
 import {
   validateDiagramNameInput,
   validateSaveDiagramInput,
@@ -30,6 +34,16 @@ function sendDiagramError(
   }
   if (error instanceof DiagramNotFoundError) {
     return reply.code(404).send(errorBody("NOT_FOUND", "Diagram not found."));
+  }
+  if (error instanceof ForbiddenWorkspaceActionError) {
+    return reply
+      .code(403)
+      .send(
+        errorBody(
+          "FORBIDDEN",
+          "Only the workspace owner can perform this action.",
+        ),
+      );
   }
   if (error instanceof DiagramVersionConflictError) {
     return reply
@@ -46,7 +60,11 @@ function sendDiagramError(
 
 export function registerDiagramRoutes(
   app: FastifyInstance,
-  deps: { config: AppConfig; database: Database },
+  deps: {
+    config: AppConfig;
+    database: Database;
+    realtimeHub: DiagramRoomHub;
+  },
 ): void {
   const requireAuth = createRequireAuth(deps.database, deps.config);
 
@@ -148,6 +166,108 @@ export function registerDiagramRoutes(
         );
         const response: DiagramResponse = { diagram };
         return reply.code(200).send(response);
+      } catch (error) {
+        const handled = sendDiagramError(error, reply);
+        if (handled) {
+          return handled;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    "/api/workspaces/:workspaceId/diagrams/:diagramId",
+    { preHandler: requireAuth },
+    async (request, reply): Promise<FastifyReply> => {
+      const user = requestUser(request);
+      const workspaceId = uuidParam(request.params, "workspaceId");
+      const diagramId = uuidParam(request.params, "diagramId");
+      const fieldErrors: Record<string, string> = {};
+      if (!workspaceId) {
+        fieldErrors.workspaceId = "Enter a valid identifier.";
+      }
+      if (!diagramId) {
+        fieldErrors.diagramId = "Enter a valid identifier.";
+      }
+      if (!workspaceId || !diagramId) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              fieldErrors,
+            ),
+          );
+      }
+      const parsed = validateDiagramNameInput(request.body);
+      if (!parsed.ok) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              parsed.fieldErrors,
+            ),
+          );
+      }
+      try {
+        const diagram = await renameDiagram(
+          deps.database,
+          diagramId,
+          user.id,
+          workspaceId,
+          parsed.value,
+        );
+        const response: DiagramResponse = { diagram };
+        return reply.code(200).send(response);
+      } catch (error) {
+        const handled = sendDiagramError(error, reply);
+        if (handled) {
+          return handled;
+        }
+        throw error;
+      }
+    },
+  );
+
+  // Permanently delete a diagram and its dependent records. The HTTP delete
+  // runs in the same per-diagram realtime queue as socket operations, so a
+  // racing edit either commits before this transaction or is rejected once the
+  // row is gone. The live room is evicted only after the delete commits.
+  app.delete(
+    "/api/workspaces/:workspaceId/diagrams/:diagramId",
+    { preHandler: requireAuth },
+    async (request, reply): Promise<FastifyReply> => {
+      const user = requestUser(request);
+      const workspaceId = uuidParam(request.params, "workspaceId");
+      const diagramId = uuidParam(request.params, "diagramId");
+      const fieldErrors: Record<string, string> = {};
+      if (!workspaceId) {
+        fieldErrors.workspaceId = "Enter a valid identifier.";
+      }
+      if (!diagramId) {
+        fieldErrors.diagramId = "Enter a valid identifier.";
+      }
+      if (!workspaceId || !diagramId) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              fieldErrors,
+            ),
+          );
+      }
+      try {
+        await deps.realtimeHub.run(diagramId, async () => {
+          await deleteDiagram(deps.database, diagramId, user.id, workspaceId);
+          deps.realtimeHub.evictDiagram(diagramId);
+        });
+        return reply.code(204).send();
       } catch (error) {
         const handled = sendDiagramError(error, reply);
         if (handled) {

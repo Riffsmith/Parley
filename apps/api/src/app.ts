@@ -81,7 +81,7 @@ export function createApp({ config, database }: CreateAppOptions) {
 
   registerAuthRoutes(app, { config, database });
   registerWorkspaceRoutes(app, { config, database });
-  registerDiagramRoutes(app, { config, database });
+  registerDiagramRoutes(app, { config, database, realtimeHub });
   registerCommentRoutes(app, { config, database });
   registerRevisionRoutes(app, { config, database });
   registerDecisionRoutes(app, { config, database });

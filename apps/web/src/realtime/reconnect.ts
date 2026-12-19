@@ -124,7 +124,10 @@ export function isTransientRealtimeFailure(failure: {
   code: string | null;
   closeCode: number | null;
 }): boolean {
-  if (failure.reason === "session-unavailable") {
+  if (
+    failure.reason === "session-unavailable" ||
+    failure.reason === "diagram-deleted"
+  ) {
     return false;
   }
   if (failure.reason === "join-failed") {
@@ -133,6 +136,7 @@ export function isTransientRealtimeFailure(failure: {
   if (failure.reason === "connection-closed") {
     return (
       failure.closeCode !== 4401 &&
+      failure.closeCode !== 4404 &&
       failure.closeCode !== 1008 &&
       failure.closeCode !== 1009
     );

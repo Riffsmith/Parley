@@ -92,7 +92,12 @@ export type RealtimeUnavailableReason =
   | "connection-error"
   | "connection-closed"
   | "join-failed"
-  | "session-unavailable";
+  | "session-unavailable"
+  | "diagram-deleted";
+
+// Mirrors REALTIME_DIAGRAM_DELETED_CLOSE_CODE in the API protocol. The close
+// code is a fallback for clients whose DELETED error frame was not received.
+const DIAGRAM_DELETED_CLOSE_CODE = 4404;
 
 export type RealtimeResyncReason =
   | "version-gap"
@@ -1095,6 +1100,23 @@ export class DiagramRealtimeClient {
     const { code } = message.error;
     const text = message.error.message;
 
+    if (code === "DELETED" && message.opId === null) {
+      // The diagram was permanently deleted. Clear pending edits, drop the
+      // protected graph and never reconnect to the missing diagram.
+      this.cancelRetryTimer();
+      this.retryAttempt = 0;
+      this.rejectAllPending(code, text, false);
+      this.confirmed = null;
+      this.setState({
+        status: "unavailable",
+        reason: "diagram-deleted",
+        code,
+        message: text.length > 0 ? text : "Diagram no longer available.",
+        closeCode: null,
+      });
+      return;
+    }
+
     if (code === "UNAUTHENTICATED") {
       if (message.opId !== null) {
         this.rejectOperation(message.opId, code, text, false);
@@ -1189,6 +1211,20 @@ export class DiagramRealtimeClient {
     this.transport = null;
     if (this.state.status === "unavailable") {
       this.setState({ ...this.state, closeCode: info.code });
+      return;
+    }
+    if (info.code === DIAGRAM_DELETED_CLOSE_CODE) {
+      this.cancelRetryTimer();
+      this.retryAttempt = 0;
+      this.rejectAllPending("DELETED", "Diagram no longer available.", false);
+      this.confirmed = null;
+      this.setState({
+        status: "unavailable",
+        reason: "diagram-deleted",
+        code: "DELETED",
+        message: "Diagram no longer available.",
+        closeCode: info.code,
+      });
       return;
     }
     this.handleConnectionFailure(

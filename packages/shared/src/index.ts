@@ -106,6 +106,10 @@ export type CreateWorkspaceRequest = {
   name: string;
 };
 
+export type RenameWorkspaceRequest = {
+  name: string;
+};
+
 export type WorkspaceListResponse = {
   workspaces: WorkspaceSummary[];
 };
@@ -241,6 +245,10 @@ export type DiagramDetail = DiagramSummary & {
 };
 
 export type CreateDiagramRequest = {
+  name: string;
+};
+
+export type RenameDiagramRequest = {
   name: string;
 };
 
@@ -516,6 +524,7 @@ export type RealtimeErrorCode =
   | "NOT_JOINED"
   | "NOT_FOUND"
   | "CONFLICT"
+  | "DELETED"
   | "UNAUTHENTICATED"
   | "INTERNAL_ERROR";
 

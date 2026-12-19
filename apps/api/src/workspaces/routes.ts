@@ -22,6 +22,7 @@ import {
   getWorkspaceForUser,
   listWorkspaceMembers,
   listWorkspacesForUser,
+  renameWorkspace,
 } from "./service.ts";
 import {
   isUuid,
@@ -149,6 +150,46 @@ export function registerWorkspaceRoutes(
       }
       try {
         const workspace = await getWorkspaceForUser(deps.database, id, user.id);
+        const response: WorkspaceResponse = { workspace };
+        return reply.code(200).send(response);
+      } catch (error) {
+        const handled = sendWorkspaceError(error, reply);
+        if (handled) {
+          return handled;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    "/api/workspaces/:id",
+    { preHandler: requireAuth },
+    async (request, reply): Promise<FastifyReply> => {
+      const user = requestUser(request);
+      const id = uuidParam(request.params, "id");
+      if (!id) {
+        return invalidParam(reply, "id");
+      }
+      const parsed = validateWorkspaceNameInput(request.body);
+      if (!parsed.ok) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              parsed.fieldErrors,
+            ),
+          );
+      }
+      try {
+        const workspace = await renameWorkspace(
+          deps.database,
+          id,
+          user.id,
+          parsed.value,
+        );
         const response: WorkspaceResponse = { workspace };
         return reply.code(200).send(response);
       } catch (error) {

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowLeft } from "lucide-react";
-import type { WorkspaceSummary } from "@parley/shared";
-import type { ApiError } from "../api/client.ts";
+import { workspaceLimits, type WorkspaceSummary } from "@parley/shared";
+import type { ApiError, ApiResult } from "../api/client.ts";
 import { FormAlert } from "../components/FormAlert.tsx";
 import { DiagramsSection } from "../components/DiagramsSection.tsx";
 import { MembersSection } from "../components/MembersSection.tsx";
 import { Link } from "../router.tsx";
+import { RenameDialog } from "../components/RenameDialog.tsx";
+import { validateWorkspaceName } from "../workspaces/validation.ts";
 import {
+  canRenameWorkspace,
   formatWorkspaceUpdatedAt,
   isRetryableError,
   workspaceErrorMessage,
@@ -22,20 +25,44 @@ type DetailState =
 export function WorkspaceHeader({
   workspace,
   headingRef,
+  onRename,
+  onRenamed,
 }: {
   workspace: WorkspaceSummary;
   headingRef?: RefObject<HTMLHeadingElement | null>;
+  onRename?: (name: string) => Promise<ApiResult<WorkspaceSummary>>;
+  onRenamed?: (workspace: WorkspaceSummary) => void;
 }) {
   return (
     <header className="mt-4">
-      <h1
-        id="workspace-heading"
-        ref={headingRef}
-        tabIndex={-1}
-        className="break-words text-page text-text-primary"
-      >
-        {workspace.name}
-      </h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1
+          id="workspace-heading"
+          ref={headingRef}
+          tabIndex={-1}
+          className="min-w-0 break-words text-page text-text-primary"
+        >
+          {workspace.name}
+        </h1>
+        {onRename && onRenamed && canRenameWorkspace(workspace.role) ? (
+          <RenameDialog<WorkspaceSummary>
+            triggerLabel="Rename workspace"
+            triggerClassName="parley-button parley-button--secondary parley-button--auto shrink-0"
+            title="Rename workspace"
+            description="Update the name shown in workspaces, navigation and diagram headers."
+            fieldLabel="Workspace name"
+            inputName="name"
+            maxLength={workspaceLimits.nameMaxLength}
+            placeholder="Network review"
+            submitLabel="Save name"
+            currentName={workspace.name}
+            validate={validateWorkspaceName}
+            onSubmit={onRename}
+            onRenamed={onRenamed}
+            fallbackFocusRef={headingRef}
+          />
+        ) : null}
+      </div>
       <p className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-body text-text-secondary">
         <span>
           <span className="sr-only">Access </span>
@@ -58,7 +85,7 @@ export function WorkspaceHeader({
  * state so one failing section never erases the other.
  */
 export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
-  const { getWorkspace } = useWorkspaces();
+  const { getWorkspace, renameWorkspace } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [state, setState] = useState<DetailState>({ status: "loading" });
   const [reloadGeneration, setReloadGeneration] = useState(0);
@@ -144,6 +171,8 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
           <WorkspaceHeader
             workspace={state.workspace}
             headingRef={headingRef}
+            onRename={(name) => renameWorkspace(workspaceId, name)}
+            onRenamed={(workspace) => setState({ status: "ready", workspace })}
           />
 
           <div className="mt-8 space-y-8">
@@ -154,6 +183,7 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
             />
             <DiagramsSection
               workspaceId={workspaceId}
+              role={state.workspace.role}
               fallbackFocusRef={headingRef}
             />
           </div>

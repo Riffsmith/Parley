@@ -11,6 +11,7 @@ import {
   type DiagramNodeType,
   type DiagramResponse,
   type DiagramSummary,
+  type RenameDiagramRequest,
   type SaveDiagramRequest,
 } from "@parley/shared";
 import { apiRequest, type ApiResult } from "./client.ts";
@@ -317,6 +318,62 @@ export function getDiagram(
     init,
     parseDiagramResponseFor({ workspaceId, diagramId }),
     { expectedStatus: 200 },
+  );
+}
+
+export function renameDiagram(
+  workspaceId: string,
+  diagramId: string,
+  input: RenameDiagramRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<DiagramResponse>> {
+  const init: RequestInit = {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({ name: input.name.trim() }),
+  };
+  if (signal) {
+    init.signal = signal;
+  }
+  return apiRequest<DiagramResponse>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/diagrams/${encodeURIComponent(diagramId)}`,
+    init,
+    parseDiagramResponseFor({ workspaceId, diagramId }),
+    { expectedStatus: 200 },
+  );
+}
+
+/**
+ * Permanent diagram deletion. Only a 204 response counts as deleted; every
+ * error envelope (including 403/404/409 or a failed transaction) is returned
+ * to the caller unchanged.
+ */
+export function deleteDiagram(
+  workspaceId: string,
+  diagramId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<void>> {
+  const init: RequestInit = {
+    method: "DELETE",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    // The origin guard requires JSON content type on unsafe methods; an empty
+    // JSON object keeps the DELETE body valid JSON.
+    body: JSON.stringify({}),
+  };
+  if (signal) {
+    init.signal = signal;
+  }
+  return apiRequest<void>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/diagrams/${encodeURIComponent(diagramId)}`,
+    init,
+    () => undefined,
+    { expectedStatus: 204 },
   );
 }
 

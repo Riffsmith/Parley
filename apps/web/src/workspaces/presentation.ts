@@ -38,6 +38,23 @@ export function canAddMembers(role: WorkspaceRole): boolean {
   return role === "owner";
 }
 
+/**
+ * Workspace and diagram names are owner-managed metadata. The repository has
+ * no separate diagram metadata role, so both renames are workspace-owner-only.
+ */
+export function canRenameWorkspace(role: WorkspaceRole): boolean {
+  return role === "owner";
+}
+
+export function canRenameDiagram(role: WorkspaceRole): boolean {
+  return role === "owner";
+}
+
+/** Diagram deletion is owner-only, matching rename and membership management. */
+export function canDeleteDiagram(role: WorkspaceRole): boolean {
+  return role === "owner";
+}
+
 /** Retry is only meaningful for transport failures and server errors. */
 export function isRetryableError(error: ApiError): boolean {
   return error.status === 0 || error.status >= 500;

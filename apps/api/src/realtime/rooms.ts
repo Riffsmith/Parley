@@ -4,6 +4,7 @@ import type {
   PresenceState,
   RealtimeServerMessage,
 } from "@parley/shared";
+import { REALTIME_DIAGRAM_DELETED_CLOSE_CODE } from "./protocol.ts";
 
 export type RoomMember = {
   send(message: RealtimeServerMessage): void;
@@ -161,6 +162,31 @@ export class DiagramRoomHub {
     // remaining member.
     for (const member of [...room.members]) {
       member.send(message);
+    }
+  }
+
+  /**
+   * Ends one diagram's live room after a committed deletion. Every member
+   * receives a terminal DELETED error and the room is removed from the hub so
+   * later joins and queued operations cannot revive it. A failed deletion
+   * never calls this method, so existing clients stay connected.
+   */
+  evictDiagram(diagramId: string): void {
+    const room = this.rooms.get(diagramId);
+    if (!room) {
+      return;
+    }
+    this.rooms.delete(diagramId);
+    const members = [...room.members];
+    room.members.clear();
+    room.participants.clear();
+    for (const member of members) {
+      member.send({
+        type: "error",
+        opId: null,
+        error: { code: "DELETED", message: "Diagram no longer available." },
+      });
+      member.close(REALTIME_DIAGRAM_DELETED_CLOSE_CODE, "Diagram deleted");
     }
   }
 

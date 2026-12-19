@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import type { DiagramSummary } from "@parley/shared";
-import type { ApiError } from "../api/client.ts";
+import type { DiagramSummary, WorkspaceRole } from "@parley/shared";
+import type { ApiError, ApiResult } from "../api/client.ts";
 import { Link, useRouter, type RoutePath } from "../router.tsx";
 import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 import {
+  canDeleteDiagram,
   diagramListErrorMessage,
   formatWorkspaceUpdatedAt,
   isRetryableError,
 } from "../workspaces/presentation.ts";
 import { CreateDiagramDialog } from "./CreateDiagramDialog.tsx";
+import { DeleteDiagramDialog } from "./DeleteDiagramDialog.tsx";
 import { FormAlert } from "./FormAlert.tsx";
 
 type DiagramsState =
@@ -19,10 +21,19 @@ type DiagramsState =
 export function DiagramRegister({
   workspaceId,
   diagrams,
+  role,
+  onDelete,
+  onDeleted,
+  fallbackFocusRef,
 }: {
   workspaceId: string;
   diagrams: DiagramSummary[];
+  role?: WorkspaceRole | undefined;
+  onDelete?: ((diagramId: string) => Promise<ApiResult<void>>) | undefined;
+  onDeleted?: ((diagramId: string) => void) | undefined;
+  fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
+  const showDelete = role !== undefined && canDeleteDiagram(role);
   return (
     <ul className="rounded-control border border-border-subtle bg-surface-panel">
       {diagrams.map((diagram) => {
@@ -30,22 +41,34 @@ export function DiagramRegister({
         return (
           <li
             key={diagram.id}
-            className="border-t border-border-subtle first:border-t-0 first:[&>a]:rounded-t-[5px] last:[&>a]:rounded-b-[5px]"
+            className="border-t border-border-subtle first:border-t-0 first:[&>div>a]:rounded-t-[5px] last:[&>div>a]:rounded-b-[5px]"
           >
-            <Link
-              to={diagramPath}
-              className="group grid min-h-11 grid-cols-1 gap-1 px-5 py-4 text-text-primary hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-baseline sm:gap-4"
-            >
-              <span className="min-w-0 break-words text-body font-semibold text-accent group-hover:underline">
-                {diagram.name}
-              </span>
-              <span className="whitespace-nowrap text-body text-text-secondary">
-                Updated{" "}
-                <time dateTime={diagram.updatedAt}>
-                  {formatWorkspaceUpdatedAt(diagram.updatedAt)}
-                </time>
-              </span>
-            </Link>
+            <div className="flex items-stretch">
+              <Link
+                to={diagramPath}
+                className="group grid min-h-11 flex-1 grid-cols-1 gap-1 px-5 py-4 text-text-primary hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-baseline sm:gap-4"
+              >
+                <span className="min-w-0 break-words text-body font-semibold text-accent group-hover:underline">
+                  {diagram.name}
+                </span>
+                <span className="whitespace-nowrap text-body text-text-secondary">
+                  Updated{" "}
+                  <time dateTime={diagram.updatedAt}>
+                    {formatWorkspaceUpdatedAt(diagram.updatedAt)}
+                  </time>
+                </span>
+              </Link>
+              {showDelete && onDelete && onDeleted ? (
+                <div className="flex shrink-0 items-center pr-3">
+                  <DeleteDiagramDialog
+                    diagramName={diagram.name}
+                    onDelete={() => onDelete(diagram.id)}
+                    onDeleted={() => onDeleted(diagram.id)}
+                    fallbackFocusRef={fallbackFocusRef}
+                  />
+                </div>
+              ) : null}
+            </div>
           </li>
         );
       })}
@@ -59,13 +82,15 @@ export function DiagramRegister({
  */
 export function DiagramsSection({
   workspaceId,
+  role,
   fallbackFocusRef,
 }: {
   workspaceId: string;
+  role?: WorkspaceRole | undefined;
   fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
   const { navigate } = useRouter();
-  const { listDiagrams } = useWorkspaces();
+  const { listDiagrams, deleteDiagram } = useWorkspaces();
   const [state, setState] = useState<DiagramsState>({ status: "loading" });
   const [reloadGeneration, setReloadGeneration] = useState(0);
 
@@ -98,6 +123,25 @@ export function DiagramsSection({
 
   function openDiagram(diagram: DiagramSummary) {
     navigate(`/workspaces/${workspaceId}/diagrams/${diagram.id}`);
+  }
+
+  function handleDeleted(diagramId: string) {
+    // Remove the row in place after the server confirms deletion. Failures
+    // never reach this callback, so the list stays unchanged on error.
+    setState((current) =>
+      current.status === "ready"
+        ? {
+            status: "ready",
+            diagrams: current.diagrams.filter(
+              (diagram) => diagram.id !== diagramId,
+            ),
+          }
+        : current,
+    );
+    // The row and its opener are gone; move focus to the workspace heading.
+    window.requestAnimationFrame(() => {
+      fallbackFocusRef?.current?.focus();
+    });
   }
 
   return (
@@ -157,6 +201,10 @@ export function DiagramsSection({
           <DiagramRegister
             workspaceId={workspaceId}
             diagrams={state.diagrams}
+            role={role}
+            onDelete={(diagramId) => deleteDiagram(workspaceId, diagramId)}
+            onDeleted={handleDeleted}
+            fallbackFocusRef={fallbackFocusRef}
           />
         </div>
       ) : null}

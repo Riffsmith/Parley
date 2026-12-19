@@ -27,6 +27,7 @@ export type LiveEditorErrorKind =
   | "conflict"
   | "invalid"
   | "denied"
+  | "deleted"
   | "uncertain"
   | "connection"
   | "session"
@@ -501,6 +502,13 @@ export class LiveDiagramEditor {
           message: state.message,
         };
         this.notifySessionExpired();
+      } else if (state.reason === "diagram-deleted") {
+        this.clearLocalDrafts();
+        this.error = {
+          kind: "deleted",
+          code: state.code ?? "DELETED",
+          message: "Diagram no longer available.",
+        };
       } else if (state.reason === "join-failed") {
         if (state.code === "NOT_FOUND") {
           this.clearLocalDrafts();
@@ -602,6 +610,20 @@ export class LiveDiagramEditor {
     }
 
     const { code, message, retryable } = result.error;
+    if (code === "DELETED") {
+      // The diagram was deleted before this edit committed. Never report it
+      // as saved and never replay it against the missing diagram.
+      this.clearLocalDrafts();
+      this.saved = false;
+      this.error = {
+        kind: "deleted",
+        code,
+        message: "Diagram no longer available.",
+      };
+      this.emit();
+      return;
+    }
+
     if (code === "SESSION_UNAVAILABLE" || code === "UNAUTHENTICATED") {
       entry.phase = "uncertain";
       this.sessionExpired = true;

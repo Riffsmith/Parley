@@ -19,6 +19,7 @@ import {
   createWorkspace as createWorkspaceRequest,
   getWorkspace as getWorkspaceRequest,
   listWorkspaces as listWorkspacesRequest,
+  renameWorkspace as renameWorkspaceRequest,
 } from "../api/workspaces.ts";
 import {
   addMember as addMemberRequest,
@@ -26,8 +27,10 @@ import {
 } from "../api/members.ts";
 import {
   createDiagram as createDiagramRequest,
+  deleteDiagram as deleteDiagramRequest,
   getDiagram as getDiagramRequest,
   listDiagrams as listDiagramsRequest,
+  renameDiagram as renameDiagramRequest,
   saveDiagram as saveDiagramRequest,
 } from "../api/diagrams.ts";
 import type { ApiError, ApiResult } from "../api/client.ts";
@@ -46,6 +49,11 @@ type WorkspaceContextValue = {
   error: ApiError | null;
   loadWorkspaces: () => Promise<void>;
   createWorkspace: (name: string) => Promise<ApiResult<WorkspaceSummary>>;
+  renameWorkspace: (
+    workspaceId: string,
+    name: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<WorkspaceSummary>>;
   getWorkspace: (
     workspaceId: string,
     signal?: AbortSignal,
@@ -78,6 +86,17 @@ type WorkspaceContextValue = {
     diagramId: string,
     signal?: AbortSignal,
   ) => Promise<ApiResult<DiagramDetail>>;
+  renameDiagram: (
+    workspaceId: string,
+    diagramId: string,
+    name: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<DiagramDetail>>;
+  deleteDiagram: (
+    workspaceId: string,
+    diagramId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<void>>;
   saveDiagram: (
     workspaceId: string,
     diagramId: string,
@@ -94,6 +113,9 @@ type OperationKind =
   | "add-member"
   | "diagrams"
   | "create-diagram"
+  | "rename-workspace"
+  | "rename-diagram"
+  | "delete-diagram"
   | "diagram-detail"
   | "save-diagram";
 
@@ -136,6 +158,9 @@ export function WorkspaceProvider({
     "add-member": 0,
     diagrams: 0,
     "create-diagram": 0,
+    "rename-workspace": 0,
+    "rename-diagram": 0,
+    "delete-diagram": 0,
     "diagram-detail": 0,
     "save-diagram": 0,
   });
@@ -276,6 +301,43 @@ export function WorkspaceProvider({
     [userId],
   );
 
+  const renameWorkspace = useCallback(
+    async (
+      workspaceId: string,
+      name: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<WorkspaceSummary>> => {
+      const result = await guardedOperation<WorkspaceSummary>(
+        "rename-workspace",
+        (requestSignal) =>
+          renameWorkspaceRequest(workspaceId, { name }, requestSignal).then(
+            (response) =>
+              response.ok
+                ? { ok: true, data: response.data.workspace }
+                : response,
+          ),
+        signal,
+      );
+      if (!result.ok) {
+        return result;
+      }
+      // A list request started before this rename must not restore the old
+      // name after the update below.
+      listGenerationRef.current += 1;
+      listAbortRef.current?.abort();
+      const renamed = result.data;
+      setState((current) => ({
+        status: "ready",
+        workspaces: current.workspaces.map((workspace) =>
+          workspace.id === renamed.id ? renamed : workspace,
+        ),
+        error: null,
+      }));
+      return result;
+    },
+    [guardedOperation],
+  );
+
   const getWorkspace = useCallback(
     async (
       workspaceId: string,
@@ -409,6 +471,49 @@ export function WorkspaceProvider({
     [guardedOperation],
   );
 
+  const renameDiagram = useCallback(
+    async (
+      workspaceId: string,
+      diagramId: string,
+      name: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<DiagramDetail>> => {
+      return guardedOperation<DiagramDetail>(
+        "rename-diagram",
+        (requestSignal) =>
+          renameDiagramRequest(
+            workspaceId,
+            diagramId,
+            { name },
+            requestSignal,
+          ).then((response) =>
+            response.ok ? { ok: true, data: response.data.diagram } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
+  const deleteDiagram = useCallback(
+    async (
+      workspaceId: string,
+      diagramId: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<void>> => {
+      return guardedOperation<void>(
+        "delete-diagram",
+        (requestSignal) =>
+          deleteDiagramRequest(workspaceId, diagramId, requestSignal).then(
+            (response) =>
+              response.ok ? { ok: true, data: undefined } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
   const saveDiagram = useCallback(
     async (
       workspaceId: string,
@@ -461,12 +566,15 @@ export function WorkspaceProvider({
       error: state.error,
       loadWorkspaces,
       createWorkspace,
+      renameWorkspace,
       getWorkspace,
       listMembers,
       addMember,
       listDiagrams,
       createDiagram,
       getDiagram,
+      renameDiagram,
+      deleteDiagram,
       saveDiagram,
     }),
     [
@@ -475,12 +583,15 @@ export function WorkspaceProvider({
       state.error,
       loadWorkspaces,
       createWorkspace,
+      renameWorkspace,
       getWorkspace,
       listMembers,
       addMember,
       listDiagrams,
       createDiagram,
       getDiagram,
+      renameDiagram,
+      deleteDiagram,
       saveDiagram,
     ],
   );

@@ -11,6 +11,10 @@ export const REALTIME_MAX_FRAME_BYTES = 64 * 1024;
 // WebSocket close code used when a live session expires or is revoked.
 export const REALTIME_SESSION_CLOSE_CODE = 4401;
 
+// WebSocket close code sent after a diagram is permanently deleted. Clients
+// treat this close as terminal so they never reconnect to a missing diagram.
+export const REALTIME_DIAGRAM_DELETED_CLOSE_CODE = 4404;
+
 export type ParsedClientMessage =
   | { type: "join"; workspaceId: string; diagramId: string }
   | { type: "leave" }

@@ -8,6 +8,7 @@ import type {
 } from "@parley/shared";
 import {
   DiagramNotFoundError,
+  ForbiddenWorkspaceActionError,
   WorkspaceNotFoundError,
 } from "../access/errors.ts";
 import {
@@ -249,6 +250,108 @@ export async function applyDiagramOperation(
         .insert(diagramOperationReceipts)
         .values({ diagramId, actorId, opId, ...receipt });
       return { receipt, replayed: false, document };
+    },
+  );
+}
+
+export async function renameDiagram(
+  database: Database,
+  diagramId: string,
+  userId: string,
+  workspaceId: string,
+  input: { name: string },
+): Promise<DiagramDetail> {
+  const access = await findDiagramAccess(
+    database,
+    diagramId,
+    userId,
+    workspaceId,
+  );
+  if (!access) {
+    throw new DiagramNotFoundError();
+  }
+  // Diagram metadata management is workspace-owner-only in this pass; the
+  // repo defines no separate metadata manager role.
+  if (access.role !== "owner") {
+    throw new ForbiddenWorkspaceActionError();
+  }
+  return withLockedDiagram(
+    database,
+    diagramId,
+    userId,
+    workspaceId,
+    async (tx, locked) => {
+      if (locked.name === input.name) {
+        return toDiagramDetail(locked);
+      }
+      const [updated] = await tx
+        .update(diagrams)
+        .set({ name: input.name, updatedAt: new Date() })
+        .where(
+          and(
+            eq(diagrams.id, locked.id),
+            eq(diagrams.workspaceId, locked.workspaceId),
+          ),
+        )
+        .returning();
+      if (!updated) {
+        throw new Error("Diagram update returned no row");
+      }
+      return toDiagramDetail(updated);
+    },
+  );
+}
+
+export async function deleteDiagram(
+  database: Database,
+  diagramId: string,
+  userId: string,
+  workspaceId: string,
+): Promise<void> {
+  const access = await findDiagramAccess(
+    database,
+    diagramId,
+    userId,
+    workspaceId,
+  );
+  if (!access) {
+    throw new DiagramNotFoundError();
+  }
+  // Diagram deletion is workspace-owner-only, matching diagram renaming.
+  if (access.role !== "owner") {
+    throw new ForbiddenWorkspaceActionError();
+  }
+  await withLockedDiagram(
+    database,
+    diagramId,
+    userId,
+    workspaceId,
+    async (tx, locked) => {
+      // Re-check the role under the same row lock as graph writes so a member
+      // can never delete while another writer is active. The schema's verified
+      // ON DELETE CASCADE foreign keys remove only this diagram's receipts,
+      // threads/replies, revisions and decision notes; the workspace, members
+      // and sibling diagrams are untouched.
+      const lockedAccess = await findDiagramAccess(
+        tx,
+        diagramId,
+        userId,
+        workspaceId,
+      );
+      if (!lockedAccess) {
+        throw new DiagramNotFoundError();
+      }
+      if (lockedAccess.role !== "owner") {
+        throw new ForbiddenWorkspaceActionError();
+      }
+      await tx
+        .delete(diagrams)
+        .where(
+          and(
+            eq(diagrams.id, locked.id),
+            eq(diagrams.workspaceId, locked.workspaceId),
+          ),
+        );
     },
   );
 }

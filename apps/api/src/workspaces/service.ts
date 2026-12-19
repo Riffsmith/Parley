@@ -113,6 +113,33 @@ export async function getWorkspaceForUser(
   return toWorkspaceSummary(access.workspace, access.role);
 }
 
+export async function renameWorkspace(
+  database: Database,
+  workspaceId: string,
+  actingUserId: string,
+  input: { name: string },
+): Promise<WorkspaceSummary> {
+  const access = await findWorkspaceAccess(database, workspaceId, actingUserId);
+  if (!access) {
+    throw new WorkspaceNotFoundError();
+  }
+  if (access.role !== "owner") {
+    throw new ForbiddenWorkspaceActionError();
+  }
+  if (access.workspace.name === input.name) {
+    return toWorkspaceSummary(access.workspace, access.role);
+  }
+  const [updated] = await database
+    .update(workspaces)
+    .set({ name: input.name, updatedAt: new Date() })
+    .where(eq(workspaces.id, workspaceId))
+    .returning();
+  if (!updated) {
+    throw new WorkspaceNotFoundError();
+  }
+  return toWorkspaceSummary(updated, "owner");
+}
+
 export async function listWorkspaceMembers(
   database: Database,
   workspaceId: string,

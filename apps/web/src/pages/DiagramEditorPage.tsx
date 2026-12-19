@@ -25,6 +25,7 @@ import {
 import {
   diagramLimits,
   type DiagramBendPoint,
+  type DiagramDetail,
   type DiagramDocument,
   type DiagramRevisionDetail,
   type Participant,
@@ -35,6 +36,7 @@ import { useAuth } from "../auth/AuthContext.tsx";
 import { EditorAccount, useLogout } from "../components/AppShell.tsx";
 import { EditorDisclosure } from "../components/EditorDisclosure.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { RenameDialog } from "../components/RenameDialog.tsx";
 import { EditorWorkspaceNavigation } from "../components/EditorWorkspaceNavigation.tsx";
 import { FormAlert } from "../components/FormAlert.tsx";
 import {
@@ -114,12 +116,14 @@ import {
   stencilPlacement,
   type Stencil,
 } from "../diagrams/stencils.ts";
-import { useRouter, matchRoute, type RoutePath } from "../router.tsx";
+import { Link, useRouter, matchRoute, type RoutePath } from "../router.tsx";
 import {
+  canRenameDiagram,
   diagramErrorMessage,
   isRetryableError,
   workspaceErrorMessage,
 } from "../workspaces/presentation.ts";
+import { validateDiagramName } from "../workspaces/validation.ts";
 import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 
 const nodeTypes: NodeTypes = { parley: ParleyCanvasNode };
@@ -219,7 +223,7 @@ export function DiagramEditorPage({
   const auth = useAuth();
   const logout = useLogout(auth.logout);
   const { navigate, route, setNavigationGuard } = useRouter();
-  const { getWorkspace, getDiagram } = useWorkspaces();
+  const { getWorkspace, getDiagram, renameDiagram } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const documentDisclosuresRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -1611,6 +1615,39 @@ export function DiagramEditorPage({
     return null;
   }
 
+  const diagramNoLongerAvailable =
+    (loadState.status === "error" &&
+      loadState.source === "diagram" &&
+      loadState.error.status === 404) ||
+    live?.unavailableReason === "diagram-deleted";
+
+  if (diagramNoLongerAvailable) {
+    return (
+      <section aria-labelledby="diagram-heading">
+        {fallbackBar}
+        <div className="mt-8">
+          <h1
+            id="diagram-heading"
+            tabIndex={-1}
+            className="text-page text-text-primary"
+          >
+            Diagram no longer available
+          </h1>
+          <p className="mt-2 max-w-[560px] text-body text-text-secondary">
+            This diagram is no longer available. It may have been deleted, or
+            you may no longer have access.
+          </p>
+          <Link
+            to={`/workspaces/${workspaceId}`}
+            className="parley-button parley-button--primary parley-button--auto mt-4 inline-flex"
+          >
+            Back to workspace
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
   if (loadState.status === "loading") {
     return (
       <section>
@@ -1767,6 +1804,31 @@ export function DiagramEditorPage({
                     "Date unavailable"}
                 </time>
               </p>
+            ) : null}
+            {canRenameDiagram(workspace.role) ? (
+              <div className="mt-2">
+                <RenameDialog<DiagramDetail>
+                  triggerLabel="Rename diagram"
+                  triggerClassName="parley-button parley-button--secondary parley-button--auto"
+                  title="Rename diagram"
+                  description="Update the diagram name shown in its list and editor header."
+                  fieldLabel="Diagram name"
+                  inputName="name"
+                  maxLength={diagramLimits.nameMaxLength}
+                  placeholder="Checkout topology"
+                  submitLabel="Save name"
+                  currentName={diagramName}
+                  validate={validateDiagramName}
+                  onSubmit={(name) =>
+                    renameDiagram(workspaceId, diagramId, name)
+                  }
+                  onRenamed={(diagram) => {
+                    setDiagramName(diagram.name);
+                    setDiagramUpdatedAt(diagram.updatedAt);
+                  }}
+                  fallbackFocusRef={headingRef}
+                />
+              </div>
             ) : null}
           </EditorDisclosure>
           {auth.user ? (

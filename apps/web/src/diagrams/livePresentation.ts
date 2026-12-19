@@ -87,6 +87,16 @@ export function describeLiveStatus(
       };
     }
     case "unavailable": {
+      if (snapshot.unavailableReason === "diagram-deleted") {
+        return {
+          kind: "unavailable",
+          text: "Diagram no longer available",
+          tone: "danger",
+          detail:
+            "This diagram is no longer available. Return to the workspace to continue.",
+          action: null,
+        };
+      }
       if (
         snapshot.unavailableReason === "join-failed" &&
         snapshot.unavailableCode === "NOT_FOUND"

@@ -64,6 +64,7 @@ const ERROR_CODES: ReadonlySet<string> = new Set([
   "NOT_JOINED",
   "NOT_FOUND",
   "CONFLICT",
+  "DELETED",
   "UNAUTHENTICATED",
   "INTERNAL_ERROR",
 ]);

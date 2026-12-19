@@ -1,6 +1,7 @@
 import {
   workspaceLimits,
   type CreateWorkspaceRequest,
+  type RenameWorkspaceRequest,
   type WorkspaceListResponse,
   type WorkspaceResponse,
   type WorkspaceRole,
@@ -119,6 +120,30 @@ export function createWorkspace(
     init,
     parseWorkspaceResponse,
     { expectedStatus: 201 },
+  );
+}
+
+export function renameWorkspace(
+  workspaceId: string,
+  input: RenameWorkspaceRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<WorkspaceResponse>> {
+  const init: RequestInit = {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({ name: input.name.trim() }),
+  };
+  if (signal) {
+    init.signal = signal;
+  }
+  return apiRequest<WorkspaceResponse>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}`,
+    init,
+    (value: unknown) => parseWorkspaceResponse(value, workspaceId),
+    { expectedStatus: 200 },
   );
 }
 
