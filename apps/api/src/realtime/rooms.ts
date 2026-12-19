@@ -171,7 +171,10 @@ export class DiagramRoomHub {
    * later joins and queued operations cannot revive it. A failed deletion
    * never calls this method, so existing clients stay connected.
    */
-  evictDiagram(diagramId: string): void {
+  evictDiagram(
+    diagramId: string,
+    message = "Diagram no longer available.",
+  ): void {
     const room = this.rooms.get(diagramId);
     if (!room) {
       return;
@@ -184,7 +187,7 @@ export class DiagramRoomHub {
       member.send({
         type: "error",
         opId: null,
-        error: { code: "DELETED", message: "Diagram no longer available." },
+        error: { code: "DELETED", message },
       });
       member.close(REALTIME_DIAGRAM_DELETED_CLOSE_CODE, "Diagram deleted");
     }

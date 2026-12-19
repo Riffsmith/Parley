@@ -147,6 +147,31 @@ export function renameWorkspace(
   );
 }
 
+export function deleteWorkspace(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<void>> {
+  const init: RequestInit = {
+    method: "DELETE",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    // The origin guard requires JSON content type on unsafe methods; an empty
+    // JSON object keeps the DELETE body valid JSON.
+    body: JSON.stringify({}),
+  };
+  if (signal) {
+    init.signal = signal;
+  }
+  return apiRequest<void>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}`,
+    init,
+    () => undefined,
+    { expectedStatus: 204 },
+  );
+}
+
 export function getWorkspace(
   workspaceId: string,
   signal?: AbortSignal,

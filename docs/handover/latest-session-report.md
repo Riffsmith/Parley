@@ -1,3 +1,112 @@
+# Permanent workspace deletion
+
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session started with a clean `main` at `a4537b5`, which already contains the workspace/diagram renaming and diagram deletion work; both were preserved untouched. This slice adds permanent workspace deletion only. No individual member removal, ownership transfer, trash/restore or `report/` files were changed.
+
+## Policy and implementation
+
+- **Authorization and scope:** `DELETE /api/workspaces/:id` is authenticated, workspace-owner-only and returns `204`. Regular members get `403 FORBIDDEN` (`Only the workspace owner can perform this action.`). Outsiders, missing workspaces and a repeated delete keep the identical non-disclosing `404 NOT_FOUND` (`Workspace not found.`). Unauthenticated requests get 401, invalid ids get 400 and the existing origin/JSON guards apply. Rejected or failed requests leave every row, room and UI state unchanged.
+- **Atomic cascade:** verified existing foreign keys already cascade from `workspaces` to `workspace_memberships` and `diagrams`, and from `diagrams` to `diagram_operation_receipts`, `diagram_threads` and their replies, `diagram_revisions` and `diagram_decisions` (direct and composite revision link). No migration was added and no public diagram-delete endpoint is used. One transaction locks the workspace row `FOR UPDATE`, rechecks access and role, collects its diagram ids and deletes only the workspace. User accounts, sessions, and all other workspaces and their records stay intact.
+- **Concurrency design:** diagram creation now takes `FOR SHARE` on the workspace row inside its insert transaction; workspace deletion takes `FOR UPDATE` on that same row. Existing locked diagram writes (`withLockedDiagram`) keep locking only the diagram row and read membership without locking the workspace row. A concurrent creation or edit that gets its lock first commits before deletion and is removed by the cascade; one that arrives after deletion commits finds no workspace/diagram row and fails with the existing non-disclosing 404 without writing orphan data. Deletion waits for in-progress edits on the cascaded diagram rows; there is no workspace-to-diagram-to-workspace lock cycle. The design relies on PostgreSQL row locks plus the verified `ON DELETE CASCADE` foreign keys.
+- **Realtime and client state:** after commit, each deleted diagram id is evicted through its existing single-process realtime hub queue. Connected clients receive the reused terminal error `{type:"error", opId:null, error:{code:"DELETED", message:"Workspace no longer available."}}` and close code 4404, stop editing/reconnecting, never mark an uncommitted edit as Saved, and see `Diagram no longer available`. That unavailable state keeps `Back to workspace` and adds a working `Back to all workspaces` link to `/workspaces`. Joining during deletion is serialized per diagram: a client either joins before eviction and is evicted, or joins after commit and gets `NOT_FOUND`. Failed transactions skip eviction completely. Cross-process eviction is not claimed.
+- **UI:** the workspace detail page shows one discreet owner-only `Workspace actions` section containing `Delete workspace`; regular members see neither. `DeleteWorkspaceDialog` names the workspace and states that all its diagrams and review history (discussions, revisions and decision notes) will be permanently deleted. Cancel receives default focus, Escape/Cancel dismiss and restore focus, duplicate submits are blocked, and a failure keeps the dialog open with its error and the current workspace retained. On success the workspace is removed from the initiating client's workspace context (dashboard list and editor `Workspaces` navigation) without reload, and the client returns to `/workspaces`. Old workspace URLs show `Workspace unavailable` with `Back to All workspaces`; old editor URLs show the unavailable state with a working workspace-list route.
+- **Separate client:** no workspace-wide realtime list protocol was added. A second client already on the dashboard or workspace detail page needs a refresh or refetch to drop the workspace; its next workspace request/action receives the non-disclosing 404. Its open diagram editors exit via the reused `DELETED`/4404 eviction above.
+- **Review limit:** no built-in subagent spawn tool was exposed, so the cascade/lock trace, implementation review and QA were direct orchestrator work, not independent. The project `frontend-design` skill was consulted; the dialog and action reuse the existing Parley components and tokens. No browser was opened, operated or screenshotted.
+
+## Verification actually run
+
+- Focused new suites passed 2 files / 15 tests: `apps/api/test/workspace-deletion.integration.test.ts` (7 tests) and `apps/web/src/components/deleteWorkspace.test.ts` (8 tests). API integration covers owner success on a workspace with multiple populated diagrams (threads, replies, revisions, revision-linked decisions, receipts) preserving another workspace, accounts and sessions; member 403, outsider/missing non-disclosure, unauthenticated 401, bad origin and invalid id; repeat deletion 404; forced rollback keeping data, room and client editable; active clients across two affected rooms exiting while another workspace room stays active and editable; a client joining during deletion being evicted after commit; concurrent creation before/after deletion; and concurrent edit before/after deletion. Web coverage covers owner-only policy, DELETE 204/error parsing, dialog copy/focus/duplicate/failure wiring, one owner-only action, no-reload context removal, workspace-specific terminal DELETED handling and unavailable-route workspace-list links.
+- Existing regression suites stayed green: `diagram-deletion.integration` (4), `deleteDiagram` (9), `renaming.integration` (8), `rename` (9) and `workspaces.integration` (15); `workspaceDetail` was updated only for the new dialog's fourth focus fallback.
+- Full gate passed on fresh disposable database `parley_ws_delete_full_test_1797714798` (created and dropped; development `parley` database untouched): `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` **61 files / 853 tests** (baseline 59 / 838 plus 15 new), `pnpm build` (existing >500 kB chunk notice only) and `git diff --check`.
+- Not checked: rendered dialog visuals, pointer/keyboard browser behavior, real two-profile flow and rendered unavailable states (owner-only browser policy; no browser was operated).
+
+## Numbered Firefox acceptance steps
+
+Prepare two workspaces: workspace A owned by the owner with the member added and two diagrams, each populated with a thread reply, a named revision and a revision-linked decision; workspace B (owned by the owner or another account) with a populated diagram. Sign in with two browser profiles (owner and regular member).
+
+1. **Owner/member visibility:** as the owner, open workspace A at `/workspaces/<workspaceAId>`. Confirm one discreet `Delete workspace` button appears at the bottom under `Workspace actions`. As the regular member in the second profile, open the same workspace and confirm no `Workspace actions` section or delete button appears.
+2. **Cancel and Escape:** as the owner click `Delete workspace`. Confirm the dialog names workspace A and says all its diagrams and review history (discussions, revisions and decision notes) will be permanently deleted, and that `Cancel` has focus. Press Escape, reopen, then press Cancel: confirm nothing changes, focus returns to the opener (or the workspace heading if it is gone), and the workspace and diagrams remain.
+3. **Two-profile deletion setup:** in the second profile (member), open the editor for one of workspace A's diagrams and leave it open; also keep the member's dashboard or workspace A detail page open in another tab. In the owner profile, open workspace A and click `Delete workspace`, then confirm. Confirm double-clicking/Enter during the request does not submit twice.
+4. **Initiating client updates:** confirm the owner returns to `/workspaces` without a reload, workspace A is absent from the dashboard list, and opening the editor `Workspaces` navigation on workspace B (or any remaining workspace) shows no workspace A entry. Confirm workspace B still appears.
+5. **Open editor eviction:** watch the member's already-open editor on workspace A. Confirm it promptly leaves editable state, never shows `Saved` for an uncommitted edit, does not loop on reconnect, shows `Diagram no longer available`, and offers `Back to all workspaces`; follow that link and confirm it reaches `/workspaces`.
+6. **Separate dashboard/detail client:** in the member's other tab still on the workspace A dashboard or detail page, confirm the workspace stays visible until refresh/refetch (no workspace-wide realtime list update), then reload and confirm workspace A is gone. Confirm any attempted workspace action returns the non-disclosing unavailable/not-found state.
+7. **Old links:** open workspace A's old `/workspaces/<workspaceAId>` URL in a fresh tab and confirm the clear `Workspace unavailable` state with `Back to All workspaces`. Open one deleted diagram's old `/workspaces/<workspaceAId>/diagrams/<diagramId>` URL and confirm `Diagram no longer available` with a working `Back to all workspaces` link.
+8. **Preservation:** open workspace B and its diagram; confirm the graph, thread/reply, revisions, linked decision and members are intact and editable. Confirm both profiles remain signed in and can still list/open workspace B and other workspaces.
+9. **Failure and authorization (optional):** with the owner's dialog open, stop the API or go offline, submit, and confirm the error appears, the dialog stays open and workspace A remains after recovering. As the regular member, issue `DELETE /api/workspaces/<workspaceAId>` directly and confirm `403 FORBIDDEN` with no deletion; as an outsider, confirm the same `404 NOT_FOUND` envelope as a missing workspace.
+
+## Earlier deferred checks (not re-verified here)
+
+Diagram deletion and workspace/diagram renaming remain `IMPLEMENTED_AWAITING_USER_VERIFICATION` with their earlier numbered Firefox checks preserved below and in the previous section of this report; this session did not re-run them. Older pending checks for queue/worker stencils, bend points, shape fill, arrowheads, shapes/rounding, browsing shell, auth polish and grouped stencils remain listed separately in [known issues](known-issues.md) and the preceding handover sections.
+
+## Changed files and Git handoff
+
+Starting state: clean `main` at `a4537b5`; that commit already contains the prior renaming and diagram-deletion work. There are no mixed pre-existing uncommitted files: every changed path below is this session's workspace-deletion work (the handover docs and the one updated workspace-detail expectation included). Nothing was staged, committed or pushed. `report/` files were not modified.
+
+Modified:
+
+- `apps/api/src/access/resource-access.ts`
+- `apps/api/src/app.ts`
+- `apps/api/src/diagrams/service.ts`
+- `apps/api/src/realtime/rooms.ts`
+- `apps/api/src/workspaces/routes.ts`
+- `apps/api/src/workspaces/service.ts`
+- `apps/web/src/api/workspaces.ts`
+- `apps/web/src/pages/DiagramEditorPage.tsx`
+- `apps/web/src/pages/WorkspaceDetailPage.tsx`
+- `apps/web/src/pages/workspaceDetail.test.ts`
+- `apps/web/src/workspaces/WorkspaceContext.tsx`
+- `apps/web/src/workspaces/presentation.ts`
+- `docs/handover/development-handover.md`
+- `docs/handover/known-issues.md`
+- `docs/handover/latest-session-report.md`
+- `docs/handover/project-status.md`
+
+New:
+
+- `apps/api/test/workspace-deletion.integration.test.ts`
+- `apps/web/src/components/DeleteWorkspaceDialog.tsx`
+- `apps/web/src/components/deleteWorkspace.test.ts`
+
+Read-only inspection commands:
+
+```sh
+git branch --show-current
+git remote -v
+git status --short
+git diff --stat
+git diff --check
+```
+
+Safe owner staging, commit and push commands (not run by the agent; branch `main`, remote `origin` = `git@github.com-personal:riffsmith/Parley.git`):
+
+```sh
+git add -- \
+  apps/api/src/access/resource-access.ts \
+  apps/api/src/app.ts \
+  apps/api/src/diagrams/service.ts \
+  apps/api/src/realtime/rooms.ts \
+  apps/api/src/workspaces/routes.ts \
+  apps/api/src/workspaces/service.ts \
+  apps/api/test/workspace-deletion.integration.test.ts \
+  apps/web/src/api/workspaces.ts \
+  apps/web/src/components/DeleteWorkspaceDialog.tsx \
+  apps/web/src/components/deleteWorkspace.test.ts \
+  apps/web/src/pages/DiagramEditorPage.tsx \
+  apps/web/src/pages/WorkspaceDetailPage.tsx \
+  apps/web/src/pages/workspaceDetail.test.ts \
+  apps/web/src/workspaces/WorkspaceContext.tsx \
+  apps/web/src/workspaces/presentation.ts \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/latest-session-report.md \
+  docs/handover/project-status.md
+git diff --cached --check
+git diff --cached --stat
+git commit -m "Allow workspace owners to delete workspaces permanently"
+git push origin main
+```
+
+---
+
 # Diagram deletion
 
 Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session adds permanent diagram deletion end to end on top of the uncommitted workspace/diagram renaming work, which is preserved. No workspace deletion, member removal, restore/trash or report changes were made.

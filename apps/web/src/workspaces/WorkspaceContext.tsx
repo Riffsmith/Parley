@@ -17,6 +17,7 @@ import type {
 } from "@parley/shared";
 import {
   createWorkspace as createWorkspaceRequest,
+  deleteWorkspace as deleteWorkspaceRequest,
   getWorkspace as getWorkspaceRequest,
   listWorkspaces as listWorkspacesRequest,
   renameWorkspace as renameWorkspaceRequest,
@@ -54,6 +55,10 @@ type WorkspaceContextValue = {
     name: string,
     signal?: AbortSignal,
   ) => Promise<ApiResult<WorkspaceSummary>>;
+  deleteWorkspace: (
+    workspaceId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<void>>;
   getWorkspace: (
     workspaceId: string,
     signal?: AbortSignal,
@@ -114,6 +119,7 @@ type OperationKind =
   | "diagrams"
   | "create-diagram"
   | "rename-workspace"
+  | "delete-workspace"
   | "rename-diagram"
   | "delete-diagram"
   | "diagram-detail"
@@ -159,6 +165,7 @@ export function WorkspaceProvider({
     diagrams: 0,
     "create-diagram": 0,
     "rename-workspace": 0,
+    "delete-workspace": 0,
     "rename-diagram": 0,
     "delete-diagram": 0,
     "diagram-detail": 0,
@@ -330,6 +337,38 @@ export function WorkspaceProvider({
         status: "ready",
         workspaces: current.workspaces.map((workspace) =>
           workspace.id === renamed.id ? renamed : workspace,
+        ),
+        error: null,
+      }));
+      return result;
+    },
+    [guardedOperation],
+  );
+
+  const deleteWorkspace = useCallback(
+    async (
+      workspaceId: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<void>> => {
+      const result = await guardedOperation<void>(
+        "delete-workspace",
+        (requestSignal) =>
+          deleteWorkspaceRequest(workspaceId, requestSignal).then((response) =>
+            response.ok ? { ok: true, data: undefined } : response,
+          ),
+        signal,
+      );
+      if (!result.ok) {
+        return result;
+      }
+      // Drop the workspace from the dashboard and sidebar list in place. A
+      // list request started before this delete must not restore it.
+      listGenerationRef.current += 1;
+      listAbortRef.current?.abort();
+      setState((current) => ({
+        status: "ready",
+        workspaces: current.workspaces.filter(
+          (workspace) => workspace.id !== workspaceId,
         ),
         error: null,
       }));
@@ -567,6 +606,7 @@ export function WorkspaceProvider({
       loadWorkspaces,
       createWorkspace,
       renameWorkspace,
+      deleteWorkspace,
       getWorkspace,
       listMembers,
       addMember,
@@ -584,6 +624,7 @@ export function WorkspaceProvider({
       loadWorkspaces,
       createWorkspace,
       renameWorkspace,
+      deleteWorkspace,
       getWorkspace,
       listMembers,
       addMember,

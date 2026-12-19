@@ -80,7 +80,7 @@ export function createApp({ config, database }: CreateAppOptions) {
   app.get("/api/health", async () => ({ status: "ok" }));
 
   registerAuthRoutes(app, { config, database });
-  registerWorkspaceRoutes(app, { config, database });
+  registerWorkspaceRoutes(app, { config, database, realtimeHub });
   registerDiagramRoutes(app, { config, database, realtimeHub });
   registerCommentRoutes(app, { config, database });
   registerRevisionRoutes(app, { config, database });

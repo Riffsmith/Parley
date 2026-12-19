@@ -1634,15 +1634,23 @@ export function DiagramEditorPage({
             Diagram no longer available
           </h1>
           <p className="mt-2 max-w-[560px] text-body text-text-secondary">
-            This diagram is no longer available. It may have been deleted, or
-            you may no longer have access.
+            This diagram is no longer available. It may have been deleted, its
+            workspace may have been deleted, or you may no longer have access.
           </p>
-          <Link
-            to={`/workspaces/${workspaceId}`}
-            className="parley-button parley-button--primary parley-button--auto mt-4 inline-flex"
-          >
-            Back to workspace
-          </Link>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Link
+              to={`/workspaces/${workspaceId}`}
+              className="parley-button parley-button--secondary parley-button--auto inline-flex"
+            >
+              Back to workspace
+            </Link>
+            <Link
+              to="/workspaces"
+              className="parley-button parley-button--primary parley-button--auto inline-flex"
+            >
+              Back to all workspaces
+            </Link>
+          </div>
         </div>
       </section>
     );

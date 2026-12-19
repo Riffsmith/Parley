@@ -486,7 +486,7 @@ describe("dialog focus fallback", () => {
     expect(workspacesPageSource).toContain("tabIndex={-1}");
     expect(
       detailSource.match(/fallbackFocusRef={headingRef}/g) ?? [],
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(membersSource).toContain("fallbackFocusRef={fallbackFocusRef}");
     expect(diagramsSource).toContain("fallbackFocusRef={fallbackFocusRef}");
     expect(editorPageSource).toContain("fallbackFocusRef={headingRef}");

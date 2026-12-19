@@ -10,7 +10,12 @@ import {
   WorkspaceNotFoundError,
 } from "../access/errors.ts";
 import type { Database } from "../db/client.ts";
-import { users, workspaceMemberships, workspaces } from "../db/schema.ts";
+import {
+  diagrams,
+  users,
+  workspaceMemberships,
+  workspaces,
+} from "../db/schema.ts";
 
 export class UnknownMemberUserError extends Error {
   constructor() {
@@ -138,6 +143,51 @@ export async function renameWorkspace(
     throw new WorkspaceNotFoundError();
   }
   return toWorkspaceSummary(updated, "owner");
+}
+
+/**
+ * Owner-only permanent workspace deletion. The transaction locks the workspace
+ * row first, the same row diagram creation share-locks and diagram edits do
+ * not need; verified ON DELETE CASCADE foreign keys then remove the
+ * workspace's memberships and every diagram with its receipts, threads,
+ * replies, revisions and decisions. No user, session or other workspace row is
+ * touched. Returns the deleted diagram ids so the caller can evict each live
+ * room only after this transaction commits.
+ */
+export async function deleteWorkspace(
+  database: Database,
+  workspaceId: string,
+  actingUserId: string,
+): Promise<string[]> {
+  return database.transaction(async (tx) => {
+    // Lock the workspace row. A concurrent diagram creation takes FOR SHARE on
+    // this same row, so it either commits before this delete (and its diagram
+    // is cascaded away) or sees the workspace gone and fails cleanly. An edit
+    // locks its diagram row; the cascade waits for that edit to commit and
+    // removes its result with the workspace, or the edit wakes to find no
+    // diagram row and fails without writing.
+    const [locked] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for("update");
+    if (!locked) {
+      throw new WorkspaceNotFoundError();
+    }
+    const access = await findWorkspaceAccess(tx, workspaceId, actingUserId);
+    if (!access) {
+      throw new WorkspaceNotFoundError();
+    }
+    if (access.role !== "owner") {
+      throw new ForbiddenWorkspaceActionError();
+    }
+    const diagramRows = await tx
+      .select({ id: diagrams.id })
+      .from(diagrams)
+      .where(eq(diagrams.workspaceId, workspaceId));
+    await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    return diagramRows.map((row) => row.id);
+  });
 }
 
 export async function listWorkspaceMembers(

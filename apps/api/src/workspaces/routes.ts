@@ -14,11 +14,13 @@ import type { AppConfig } from "../config.ts";
 import type { Database } from "../db/client.ts";
 import { errorBody } from "../errors.ts";
 import { createRequireAuth } from "../auth/guards.ts";
+import type { DiagramRoomHub } from "../realtime/rooms.ts";
 import {
   AlreadyMemberError,
   UnknownMemberUserError,
   addWorkspaceMember,
   createWorkspace,
+  deleteWorkspace,
   getWorkspaceForUser,
   listWorkspaceMembers,
   listWorkspacesForUser,
@@ -97,7 +99,7 @@ function sendWorkspaceError(
 
 export function registerWorkspaceRoutes(
   app: FastifyInstance,
-  deps: { config: AppConfig; database: Database },
+  deps: { config: AppConfig; database: Database; realtimeHub: DiagramRoomHub },
 ): void {
   const requireAuth = createRequireAuth(deps.database, deps.config);
 
@@ -192,6 +194,44 @@ export function registerWorkspaceRoutes(
         );
         const response: WorkspaceResponse = { workspace };
         return reply.code(200).send(response);
+      } catch (error) {
+        const handled = sendWorkspaceError(error, reply);
+        if (handled) {
+          return handled;
+        }
+        throw error;
+      }
+    },
+  );
+
+  // Permanently delete a workspace and everything inside it. The transaction
+  // cascades memberships, diagrams and their dependent records; only after it
+  // commits are the deleted diagrams' live rooms evicted. Eviction runs
+  // through each diagram's serial realtime queue so a client joining during
+  // deletion either joins before eviction (and is evicted) or joins after the
+  // rows are gone (and is refused with NOT_FOUND).
+  app.delete(
+    "/api/workspaces/:id",
+    { preHandler: requireAuth },
+    async (request, reply): Promise<FastifyReply> => {
+      const user = requestUser(request);
+      const id = uuidParam(request.params, "id");
+      if (!id) {
+        return invalidParam(reply, "id");
+      }
+      try {
+        const diagramIds = await deleteWorkspace(deps.database, id, user.id);
+        await Promise.all(
+          diagramIds.map((diagramId) =>
+            deps.realtimeHub.run(diagramId, async () => {
+              deps.realtimeHub.evictDiagram(
+                diagramId,
+                "Workspace no longer available.",
+              );
+            }),
+          ),
+        );
+        return reply.code(204).send();
       } catch (error) {
         const handled = sendWorkspaceError(error, reply);
         if (handled) {

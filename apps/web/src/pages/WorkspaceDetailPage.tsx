@@ -3,12 +3,14 @@ import { ArrowLeft } from "lucide-react";
 import { workspaceLimits, type WorkspaceSummary } from "@parley/shared";
 import type { ApiError, ApiResult } from "../api/client.ts";
 import { FormAlert } from "../components/FormAlert.tsx";
+import { DeleteWorkspaceDialog } from "../components/DeleteWorkspaceDialog.tsx";
 import { DiagramsSection } from "../components/DiagramsSection.tsx";
 import { MembersSection } from "../components/MembersSection.tsx";
-import { Link } from "../router.tsx";
+import { Link, useRouter } from "../router.tsx";
 import { RenameDialog } from "../components/RenameDialog.tsx";
 import { validateWorkspaceName } from "../workspaces/validation.ts";
 import {
+  canDeleteWorkspace,
   canRenameWorkspace,
   formatWorkspaceUpdatedAt,
   isRetryableError,
@@ -85,7 +87,8 @@ export function WorkspaceHeader({
  * state so one failing section never erases the other.
  */
 export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
-  const { getWorkspace, renameWorkspace } = useWorkspaces();
+  const { navigate } = useRouter();
+  const { getWorkspace, renameWorkspace, deleteWorkspace } = useWorkspaces();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [state, setState] = useState<DetailState>({ status: "loading" });
   const [reloadGeneration, setReloadGeneration] = useState(0);
@@ -186,6 +189,33 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
               role={state.workspace.role}
               fallbackFocusRef={headingRef}
             />
+            {canDeleteWorkspace(state.workspace.role) ? (
+              <section
+                aria-labelledby="workspace-actions-heading"
+                className="border-t border-border-subtle pt-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2
+                      id="workspace-actions-heading"
+                      className="text-section text-text-primary"
+                    >
+                      Workspace actions
+                    </h2>
+                    <p className="mt-1 max-w-[640px] text-body text-text-secondary">
+                      Permanently delete this workspace and all of its diagrams
+                      and review history.
+                    </p>
+                  </div>
+                  <DeleteWorkspaceDialog
+                    workspaceName={state.workspace.name}
+                    onDelete={() => deleteWorkspace(workspaceId)}
+                    onDeleted={() => navigate("/workspaces")}
+                    fallbackFocusRef={headingRef}
+                  />
+                </div>
+              </section>
+            ) : null}
           </div>
         </>
       ) : null}

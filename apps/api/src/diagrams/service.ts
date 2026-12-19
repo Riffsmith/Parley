@@ -16,7 +16,11 @@ import {
   findWorkspaceAccess,
 } from "../access/resource-access.ts";
 import type { Database } from "../db/client.ts";
-import { diagramOperationReceipts, diagrams } from "../db/schema.ts";
+import {
+  diagramOperationReceipts,
+  diagrams,
+  workspaces,
+} from "../db/schema.ts";
 import {
   createEmptyDiagramDocument,
   INITIAL_DIAGRAM_VERSION,
@@ -96,23 +100,38 @@ export async function createDiagram(
   userId: string,
   input: { name: string },
 ): Promise<DiagramDetail> {
-  const access = await findWorkspaceAccess(database, workspaceId, userId);
-  if (!access) {
-    throw new WorkspaceNotFoundError();
-  }
-  const [row] = await database
-    .insert(diagrams)
-    .values({
-      workspaceId,
-      name: input.name,
-      createdBy: userId,
-      document: createEmptyDiagramDocument(),
-      version: INITIAL_DIAGRAM_VERSION,
-    })
-    .returning();
-  if (!row) {
-    throw new Error("Diagram insert returned no row");
-  }
+  const row = await database.transaction(async (tx) => {
+    // Share-lock the workspace row so creation and workspace deletion take a
+    // consistent lock on the same row. A concurrent delete commits first and
+    // this select finds nothing (non-disclosing 404); a delete that arrives
+    // later waits and then cascades the newly committed diagram away.
+    const [workspace] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for("share");
+    if (!workspace) {
+      throw new WorkspaceNotFoundError();
+    }
+    const access = await findWorkspaceAccess(tx, workspaceId, userId);
+    if (!access) {
+      throw new WorkspaceNotFoundError();
+    }
+    const [inserted] = await tx
+      .insert(diagrams)
+      .values({
+        workspaceId,
+        name: input.name,
+        createdBy: userId,
+        document: createEmptyDiagramDocument(),
+        version: INITIAL_DIAGRAM_VERSION,
+      })
+      .returning();
+    if (!inserted) {
+      throw new Error("Diagram insert returned no row");
+    }
+    return inserted;
+  });
   return toDiagramDetail(row);
 }
 

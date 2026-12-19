@@ -24,7 +24,7 @@ export type DiagramAccess = {
  * does not belong to are intentionally indistinguishable (null).
  */
 export async function findWorkspaceAccess(
-  database: Database,
+  database: Pick<Database, "select">,
   workspaceId: string,
   userId: string,
 ): Promise<WorkspaceAccess | null> {

@@ -55,6 +55,11 @@ export function canDeleteDiagram(role: WorkspaceRole): boolean {
   return role === "owner";
 }
 
+/** Permanent workspace deletion is owner-only, like the other management actions. */
+export function canDeleteWorkspace(role: WorkspaceRole): boolean {
+  return role === "owner";
+}
+
 /** Retry is only meaningful for transport failures and server errors. */
 export function isRetryableError(error: ApiError): boolean {
   return error.status === 0 || error.status >= 500;
