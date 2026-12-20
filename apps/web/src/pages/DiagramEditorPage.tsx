@@ -744,6 +744,20 @@ export function DiagramEditorPage({
     }
   }, [liveDocument]);
 
+  // Once workspace access is removed, discard inaccessible review previews,
+  // unsaved Property text and exit drafts in addition to the live editor's own
+  // graph/pending-edit cleanup. The affected editor cannot recover by retrying.
+  useEffect(() => {
+    if (live?.unavailableReason !== "access-revoked") {
+      return;
+    }
+    setPreviewRevision(null);
+    setConfirmExit(false);
+    setPendingExitPath(null);
+    setPropertyDraftDirty(false);
+    controllerRef.current?.setPropertyTextDirty(false);
+  }, [live?.unavailableReason]);
+
   const canEdit = live?.canEdit ?? false;
   const confirmedDocument = live?.confirmed?.document ?? null;
   const editingLocked = !canEdit;
@@ -1613,6 +1627,35 @@ export function DiagramEditorPage({
 
   if (live?.sessionExpired) {
     return null;
+  }
+
+  if (live?.unavailableReason === "access-revoked") {
+    return (
+      <section aria-labelledby="diagram-heading">
+        {fallbackBar}
+        <div className="mt-8">
+          <h1
+            id="diagram-heading"
+            tabIndex={-1}
+            className="text-page text-text-primary"
+          >
+            Access removed
+          </h1>
+          <p className="mt-2 max-w-[560px] text-body text-text-secondary">
+            You no longer have access to this workspace. Its diagrams and review
+            records are no longer available here.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Link
+              to="/workspaces"
+              className="parley-button parley-button--primary parley-button--auto inline-flex"
+            >
+              Back to all workspaces
+            </Link>
+          </div>
+        </div>
+      </section>
+    );
   }
 
   const diagramNoLongerAvailable =

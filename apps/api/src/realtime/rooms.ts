@@ -4,11 +4,20 @@ import type {
   PresenceState,
   RealtimeServerMessage,
 } from "@parley/shared";
-import { REALTIME_DIAGRAM_DELETED_CLOSE_CODE } from "./protocol.ts";
+import {
+  REALTIME_ACCESS_REVOKED_CLOSE_CODE,
+  REALTIME_DIAGRAM_DELETED_CLOSE_CODE,
+} from "./protocol.ts";
 
 export type RoomMember = {
   send(message: RealtimeServerMessage): void;
   close(code: number, reason: string): void;
+};
+
+type ConnectionRecord = {
+  userId: string;
+  workspaceId: string;
+  diagramId: string;
 };
 
 type RoomState = {
@@ -30,6 +39,10 @@ type RoomState = {
  */
 export class DiagramRoomHub {
   private rooms = new Map<string, RoomState>();
+  // The workspace/diagram/user association of each joined socket lets a
+  // membership removal disconnect only that user's sockets in one workspace,
+  // even if a queued operation has just left the room after a failed recheck.
+  private connections = new Map<RoomMember, ConnectionRecord>();
 
   private getRoom(diagramId: string): RoomState {
     let room = this.rooms.get(diagramId);
@@ -70,8 +83,25 @@ export class DiagramRoomHub {
     }
   }
 
-  join(diagramId: string, member: RoomMember): void {
+  join(
+    diagramId: string,
+    member: RoomMember,
+    identity: { workspaceId: string; userId: string },
+  ): void {
     this.getRoom(diagramId).members.add(member);
+    this.connections.set(member, {
+      userId: identity.userId,
+      workspaceId: identity.workspaceId,
+      diagramId,
+    });
+  }
+
+  /**
+   * Forgets a closed transport so it cannot be targeted by a later removal or
+   * leak connection records. Room membership is cleaned separately by leave.
+   */
+  unregister(member: RoomMember): void {
+    this.connections.delete(member);
   }
 
   joinPresence(
@@ -153,6 +183,85 @@ export class DiagramRoomHub {
     this.cleanupIfEmpty(diagramId, room);
   }
 
+  /**
+   * Disconnects only one removed member's sockets from one workspace diagram
+   * room. Called inside that diagram's serial queue after the removal commits,
+   * so earlier queued joins or edits have completed and later ones see the
+   * deleted membership. Other members and rooms in other workspaces stay
+   * untouched. The removed member's presence is withdrawn from remaining
+   * members before its sockets receive the terminal ACCESS_REVOKED error and
+   * close code.
+   */
+  revokeWorkspaceMember(
+    diagramId: string,
+    workspaceId: string,
+    userId: string,
+    message = "Your access to this workspace was removed.",
+  ): void {
+    const room = this.rooms.get(diagramId);
+    const targets = new Set<RoomMember>();
+    for (const [member, record] of this.connections) {
+      if (
+        record.userId === userId &&
+        record.workspaceId === workspaceId &&
+        record.diagramId === diagramId
+      ) {
+        targets.add(member);
+      }
+    }
+    if (room) {
+      for (const member of [...room.members]) {
+        const record = this.connections.get(member);
+        const participant = room.participants.get(member);
+        if (
+          (record?.userId ?? participant?.userId) === userId &&
+          (record?.workspaceId ?? workspaceId) === workspaceId &&
+          (record?.diagramId ?? diagramId) === diagramId
+        ) {
+          targets.add(member);
+        }
+      }
+    }
+    if (targets.size === 0) {
+      return;
+    }
+
+    const leftConnections: string[] = [];
+    if (room) {
+      for (const member of targets) {
+        room.members.delete(member);
+        const participant = room.participants.get(member);
+        if (participant) {
+          room.participants.delete(member);
+          leftConnections.push(participant.connectionId);
+        }
+      }
+      for (const connectionId of leftConnections) {
+        this.broadcast(diagramId, {
+          type: "participant-left",
+          diagramId,
+          connectionId,
+        });
+      }
+    }
+
+    for (const member of targets) {
+      this.connections.delete(member);
+      member.send({
+        type: "error",
+        opId: null,
+        error: { code: "ACCESS_REVOKED", message },
+      });
+      member.close(
+        REALTIME_ACCESS_REVOKED_CLOSE_CODE,
+        "Workspace access removed",
+      );
+    }
+    if (room) {
+      this.cleanupIfEmpty(diagramId, room);
+    }
+  }
+
   broadcast(diagramId: string, message: RealtimeServerMessage): void {
     const room = this.rooms.get(diagramId);
     if (!room) {
@@ -184,12 +293,18 @@ export class DiagramRoomHub {
     room.members.clear();
     room.participants.clear();
     for (const member of members) {
+      this.connections.delete(member);
       member.send({
         type: "error",
         opId: null,
         error: { code: "DELETED", message },
       });
       member.close(REALTIME_DIAGRAM_DELETED_CLOSE_CODE, "Diagram deleted");
+    }
+    for (const [member, record] of this.connections) {
+      if (record.diagramId === diagramId) {
+        this.connections.delete(member);
+      }
     }
   }
 
@@ -214,6 +329,7 @@ export class DiagramRoomHub {
   closeAll(): void {
     const rooms = [...this.rooms.values()];
     this.rooms.clear();
+    this.connections.clear();
     for (const room of rooms) {
       for (const member of [...room.members]) {
         member.close(1001, "Server shutting down");

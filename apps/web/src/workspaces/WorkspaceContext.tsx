@@ -25,6 +25,7 @@ import {
 import {
   addMember as addMemberRequest,
   listMembers as listMembersRequest,
+  removeMember as removeMemberRequest,
 } from "../api/members.ts";
 import {
   createDiagram as createDiagramRequest,
@@ -77,6 +78,11 @@ type WorkspaceContextValue = {
     email: string,
     signal?: AbortSignal,
   ) => Promise<ApiResult<WorkspaceMember>>;
+  removeMember: (
+    workspaceId: string,
+    userId: string,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<void>>;
   listDiagrams: (
     workspaceId: string,
     signal?: AbortSignal,
@@ -116,6 +122,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 type OperationKind =
   | "members"
   | "add-member"
+  | "remove-member"
   | "diagrams"
   | "create-diagram"
   | "rename-workspace"
@@ -162,6 +169,7 @@ export function WorkspaceProvider({
   const operationGenerationsRef = useRef<Record<OperationKind, number>>({
     members: 0,
     "add-member": 0,
+    "remove-member": 0,
     diagrams: 0,
     "create-diagram": 0,
     "rename-workspace": 0,
@@ -451,6 +459,25 @@ export function WorkspaceProvider({
     [guardedOperation],
   );
 
+  const removeMember = useCallback(
+    async (
+      workspaceId: string,
+      userId: string,
+      signal?: AbortSignal,
+    ): Promise<ApiResult<void>> => {
+      return guardedOperation<void>(
+        "remove-member",
+        (requestSignal) =>
+          removeMemberRequest(workspaceId, userId, requestSignal).then(
+            (response) =>
+              response.ok ? { ok: true, data: undefined } : response,
+          ),
+        signal,
+      );
+    },
+    [guardedOperation],
+  );
+
   const listDiagrams = useCallback(
     async (
       workspaceId: string,
@@ -610,6 +637,7 @@ export function WorkspaceProvider({
       getWorkspace,
       listMembers,
       addMember,
+      removeMember,
       listDiagrams,
       createDiagram,
       getDiagram,
@@ -628,6 +656,7 @@ export function WorkspaceProvider({
       getWorkspace,
       listMembers,
       addMember,
+      removeMember,
       listDiagrams,
       createDiagram,
       getDiagram,

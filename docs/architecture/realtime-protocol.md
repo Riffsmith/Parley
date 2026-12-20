@@ -8,6 +8,7 @@ S5B implements the authenticated `/ws` transport, diagram-scoped in-memory rooms
 - **Authentication:** the existing `parley_session` cookie sent on the upgrade request. No token is accepted in the URL or in messages.
 - **Origin:** the upgrade `Origin` header must exactly equal `APP_ORIGIN`. A missing or different origin is rejected before upgrade with HTTP `403 {error:{code:"FORBIDDEN_ORIGIN",message:"Request origin is not permitted."}}`. A missing, invalid or expired session is rejected before upgrade with HTTP `401 {error:{code:"UNAUTHENTICATED",message:"Sign in to continue."}}`. Rejected upgrades open no socket and expose no diagram.
 - **Live session checks:** join and every operation re-resolve the session token in PostgreSQL. Expiry or logout sends an error `UNAUTHENTICATED` (correlated to the operation ID when available) and then closes the socket with code `4401`. Possession of an open socket never bypasses the session boundary. Idle sockets are rechecked on their next join or operation; proactive idle-session closure remains future work.
+- **Live membership checks:** workspace member removal commits the membership delete before signalling the single-process hub. Each workspace diagram room then runs revocation in its serial queue, disconnecting only that user's sockets in that workspace (including multiple tabs and multiple diagram rooms) with error `ACCESS_REVOKED` and close code `4403`, withdrawing their presence and leaving other members, other rooms and other workspaces connected. The room itself is not deleted. Join or operation work queued ahead of revocation runs before it; a join or edit that reaches its membership check after commit fails, and a queued edit rejected on a stale check still has its socket closed by the recorded workspace/diagram association. A failed or rolled-back removal calls no revocation.
 - **Frame bound:** 64 KiB (`realtimeLimits.maxFrameBytes`). A larger frame is rejected by the transport with close code `1009`; there is no error message, mutation or broadcast.
 - **One room per connection:** a successful new join leaves the previous diagram room first and sends a fresh snapshot for the new pair. A denied join leaves any existing membership unchanged.
 
@@ -85,8 +86,11 @@ The envelope is sanitized and consistent with the HTTP API. Ordinary rejected ed
 | `NOT_JOINED`        | Operation sent before join or after leave                                              | Stays open   |
 | `NOT_FOUND`         | Non-disclosing join/operation access denial; a failed operation also leaves the room   | Stays open   |
 | `CONFLICT`          | S5A operation conflict: missing target/endpoint, occupied ID, altered opId reuse, etc. | Stays open   |
+| `ACCESS_REVOKED`    | Workspace membership removed; the diagram may still exist for other members            | Close `4403` |
 | `UNAUTHENTICATED`   | Session expired or revoked                                                             | Close `4401` |
 | `INTERNAL_ERROR`    | Unexpected failure; commit outcome uncertain. Retry with the same opId.                | Stays open   |
+
+The browser client treats `ACCESS_REVOKED` and close `4403` as terminal access loss, distinct from `DELETED`/`4404`: it clears the protected graph, pending edits and drafts, never shows Saved for discarded work, never reconnects from that editor and offers the workspace list instead of the removed workspace. Diagram and workspace deletion keep the whole-room eviction and `DELETED` path.
 
 ## Ordering, replay and recovery
 

@@ -181,6 +181,7 @@ export function WorkspaceDetailPage({ workspaceId }: { workspaceId: string }) {
           <div className="mt-8 space-y-8">
             <MembersSection
               workspaceId={workspaceId}
+              workspaceName={state.workspace.name}
               role={state.workspace.role}
               fallbackFocusRef={headingRef}
             />

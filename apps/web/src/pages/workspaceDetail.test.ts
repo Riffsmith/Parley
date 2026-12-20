@@ -141,10 +141,13 @@ function renderMembers(role: "owner" | "member", state: MembersState): string {
     `/workspaces/${WORKSPACE_ID}`,
     createElement(MembersDisclosure, {
       workspaceId: WORKSPACE_ID,
+      workspaceName: WORKSPACE.name,
       role,
       state,
       currentUserId: OWNER_ID,
       onAdded: () => {},
+      onRemoved: () => {},
+      onRemove: async () => ({ ok: true as const, data: undefined }),
       onRetry: () => {},
     }),
   );

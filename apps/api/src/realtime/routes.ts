@@ -209,11 +209,11 @@ export function registerRealtimeRoutes(
 
       const cleanup = (): void => {
         clearInterval(heartbeat);
-        if (state.closed) {
-          return;
+        if (!state.closed) {
+          state.closed = true;
+          leaveCurrentRoom(state, hub);
         }
-        state.closed = true;
-        leaveCurrentRoom(state, hub);
+        hub.unregister(member);
       };
 
       const checkJoinedAccess = async (
@@ -315,7 +315,7 @@ export function registerRealtimeRoutes(
             // A new join replaces the previous room only after the new pair is
             // authorized, so a denied join never drops existing membership.
             leaveCurrentRoom(state, hub);
-            hub.join(diagramId, member);
+            hub.join(diagramId, member, { workspaceId, userId: user.id });
             state.joined = { workspaceId, diagramId };
             member.send({
               type: "snapshot",

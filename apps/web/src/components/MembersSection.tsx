@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { WorkspaceMember, WorkspaceRole } from "@parley/shared";
 import { useAuth } from "../auth/AuthContext.tsx";
-import type { ApiError } from "../api/client.ts";
+import type { ApiError, ApiResult } from "../api/client.ts";
 import { useWorkspaces } from "../workspaces/WorkspaceContext.tsx";
 import {
   canAddMembers,
+  canRemoveWorkspaceMember,
   formatWorkspaceUpdatedAt,
   isRetryableError,
   memberListErrorMessage,
@@ -13,6 +14,7 @@ import {
 } from "../workspaces/presentation.ts";
 import { AddMemberDialog } from "./AddMemberDialog.tsx";
 import { FormAlert } from "./FormAlert.tsx";
+import { RemoveMemberDialog } from "./RemoveMemberDialog.tsx";
 
 export type MembersState =
   | { status: "loading" }
@@ -21,18 +23,24 @@ export type MembersState =
 
 export function MembersDisclosure({
   workspaceId,
+  workspaceName,
   role,
   state,
   currentUserId,
   onAdded,
+  onRemoved,
+  onRemove,
   onRetry,
   fallbackFocusRef,
 }: {
   workspaceId: string;
+  workspaceName: string;
   role: WorkspaceRole;
   state: MembersState;
   currentUserId: string | undefined;
   onAdded: (member: WorkspaceMember) => void;
+  onRemoved: (userId: string) => void;
+  onRemove: (userId: string) => Promise<ApiResult<void>>;
   onRetry: () => void;
   fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
@@ -106,7 +114,7 @@ export function MembersDisclosure({
                     key={member.userId}
                     className="border-t border-border-subtle first:border-t-0"
                   >
-                    <div className="grid grid-cols-1 gap-2 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_8rem_10rem] sm:items-baseline sm:gap-4">
+                    <div className="grid grid-cols-1 gap-2 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_8rem_10rem_auto] sm:items-baseline sm:gap-4">
                       <div className="min-w-0">
                         <p className="break-words text-body font-semibold text-text-primary">
                           <span className="sr-only">Member </span>
@@ -127,6 +135,18 @@ export function MembersDisclosure({
                           {formatWorkspaceUpdatedAt(member.joinedAt)}
                         </time>
                       </p>
+                      {canRemoveWorkspaceMember(role, member.role) ? (
+                        <div className="flex items-center sm:justify-self-end">
+                          <RemoveMemberDialog
+                            workspaceName={workspaceName}
+                            memberName={member.displayName}
+                            memberEmail={member.email}
+                            onRemove={() => onRemove(member.userId)}
+                            onRemoved={() => onRemoved(member.userId)}
+                            fallbackFocusRef={fallbackFocusRef}
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   </li>
                 );
@@ -140,20 +160,22 @@ export function MembersDisclosure({
 }
 
 /**
- * Independent member register for one workspace. The Add member control is
- * rendered only for the owner once the section is ready; ordinary members
- * see the list without any control or explanation.
+ * Independent member register for one workspace. Owner-only controls appear
+ * only once the section is ready; ordinary members see the list without any
+ * management action or explanation.
  */
 export function MembersSection({
   workspaceId,
+  workspaceName,
   role,
   fallbackFocusRef,
 }: {
   workspaceId: string;
+  workspaceName: string;
   role: WorkspaceRole;
   fallbackFocusRef?: { readonly current: HTMLElement | null } | undefined;
 }) {
-  const { listMembers } = useWorkspaces();
+  const { listMembers, removeMember } = useWorkspaces();
   const auth = useAuth();
   const [state, setState] = useState<MembersState>({ status: "loading" });
   const [reloadGeneration, setReloadGeneration] = useState(0);
@@ -203,13 +225,35 @@ export function MembersSection({
     );
   }
 
+  function handleRemoved(userId: string) {
+    // Remove the row only after the server confirms removal; failures keep the
+    // member listed. Move focus to the workspace heading because the row and
+    // its opener are gone.
+    setState((current) =>
+      current.status !== "ready"
+        ? current
+        : {
+            status: "ready",
+            members: current.members.filter(
+              (member) => member.userId !== userId,
+            ),
+          },
+    );
+    window.requestAnimationFrame(() => {
+      fallbackFocusRef?.current?.focus();
+    });
+  }
+
   return (
     <MembersDisclosure
       workspaceId={workspaceId}
+      workspaceName={workspaceName}
       role={role}
       state={state}
       currentUserId={auth.user?.id}
       onAdded={handleAdded}
+      onRemoved={handleRemoved}
+      onRemove={(userId) => removeMember(workspaceId, userId)}
       onRetry={() => setReloadGeneration((value) => value + 1)}
       fallbackFocusRef={fallbackFocusRef}
     />

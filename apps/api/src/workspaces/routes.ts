@@ -17,13 +17,16 @@ import { createRequireAuth } from "../auth/guards.ts";
 import type { DiagramRoomHub } from "../realtime/rooms.ts";
 import {
   AlreadyMemberError,
+  CannotRemoveWorkspaceOwnerError,
   UnknownMemberUserError,
+  WorkspaceMemberNotFoundError,
   addWorkspaceMember,
   createWorkspace,
   deleteWorkspace,
   getWorkspaceForUser,
   listWorkspaceMembers,
   listWorkspacesForUser,
+  removeWorkspaceMember,
   renameWorkspace,
 } from "./service.ts";
 import {
@@ -93,6 +96,14 @@ function sendWorkspaceError(
           "This user is already a member of this workspace.",
         ),
       );
+  }
+  if (error instanceof CannotRemoveWorkspaceOwnerError) {
+    return reply
+      .code(403)
+      .send(errorBody("FORBIDDEN", "The workspace owner cannot be removed."));
+  }
+  if (error instanceof WorkspaceMemberNotFoundError) {
+    return reply.code(404).send(errorBody("NOT_FOUND", "Member not found."));
   }
   return null;
 }
@@ -255,6 +266,66 @@ export function registerWorkspaceRoutes(
         const members = await listWorkspaceMembers(deps.database, id, user.id);
         const response: WorkspaceMembersResponse = { members };
         return reply.code(200).send(response);
+      } catch (error) {
+        const handled = sendWorkspaceError(error, reply);
+        if (handled) {
+          return handled;
+        }
+        throw error;
+      }
+    },
+  );
+
+  // Owner-only removal of one regular member's membership. Only the
+  // membership row is deleted; contributions keep their attribution. After
+  // the transaction commits, the removed member's sockets are disconnected in
+  // each workspace diagram room through that room's serial queue. A failed
+  // transaction throws before any eviction runs.
+  app.delete(
+    "/api/workspaces/:id/members/:userId",
+    { preHandler: requireAuth },
+    async (request, reply): Promise<FastifyReply> => {
+      const user = requestUser(request);
+      const id = uuidParam(request.params, "id");
+      const targetUserId = uuidParam(request.params, "userId");
+      const fieldErrors: Record<string, string> = {};
+      if (!id) {
+        fieldErrors.id = "Enter a valid identifier.";
+      }
+      if (!targetUserId) {
+        fieldErrors.userId = "Enter a valid identifier.";
+      }
+      if (!id || !targetUserId) {
+        return reply
+          .code(400)
+          .send(
+            errorBody(
+              "VALIDATION_ERROR",
+              "Check the highlighted fields.",
+              fieldErrors,
+            ),
+          );
+      }
+      try {
+        const diagramIds = await removeWorkspaceMember(
+          deps.database,
+          id,
+          user.id,
+          targetUserId,
+        );
+        await Promise.all(
+          diagramIds.map((diagramId) =>
+            deps.realtimeHub.run(diagramId, async () => {
+              deps.realtimeHub.revokeWorkspaceMember(
+                diagramId,
+                id,
+                targetUserId,
+                "Your access to this workspace was removed.",
+              );
+            }),
+          ),
+        );
+        return reply.code(204).send();
       } catch (error) {
         const handled = sendWorkspaceError(error, reply);
         if (handled) {

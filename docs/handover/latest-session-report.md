@@ -1,3 +1,133 @@
+# Remove Member from Workspace
+
+Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session started with a clean `main` at `2c80648` (`Allow workspace owners to delete workspaces permanently`) and adds member removal only. No ownership transfer, self-service Leave Workspace, account deletion, schema migration, dependency or `report/` change was made. Earlier workspace/diagram renaming, diagram deletion, workspace deletion and older deferred items were preserved untouched.
+
+## Policy and implementation
+
+- **Route and authorization:** `DELETE /api/workspaces/:id/members/:userId` is authenticated, exact-origin/JSON guarded and workspace-owner-only, returning `204` with an empty body. Regular members get `403 FORBIDDEN` (`Only the workspace owner can perform this action.`). The owner cannot remove themselves or be removed, including through a direct API request: targeting the owner returns `403 FORBIDDEN` (`The workspace owner cannot be removed.`). Missing or inaccessible workspaces (including outsiders and ordinary members of another workspace) keep the identical non-disclosing `404 NOT_FOUND` (`Workspace not found.`). An unknown user, a user outside that workspace and an already-removed member all return `404 NOT_FOUND` (`Member not found.`). Malformed `id`/`userId` return `400 VALIDATION_ERROR` with `fieldErrors`; unauthenticated requests return `401`; bad origin/invalid JSON follow existing global rules.
+- **Data preservation:** only the scoped `workspace_memberships` row is deleted. The user account, sessions, workspace, diagrams, operation receipts, comment threads/replies, revisions, decision notes and their author attribution, plus memberships in other workspaces, stay intact. Restrictive author foreign keys already preserve historical authorship. A removed member can be added again through the existing owner add-member flow; the new membership is independent and gives fresh access without reviving old sockets or discarding/replaying old edits.
+- **Locking and ordering:** `removeWorkspaceMember` runs one transaction that locks the workspace row `FOR UPDATE`, locks every diagram row in that workspace `FOR UPDATE` in ascending `diagrams.id` order, then deletes the scoped membership row and returns the workspace diagram ids. This matches the existing workspace-before-diagram order used by workspace deletion, serializes with diagram creation's `FOR SHARE` workspace lock and with every locked diagram write (`withLockedDiagram`: diagram row lock then membership re-check). An edit that acquires the diagram lock first commits before revocation and can appear in the room; an edit that wakes after the removal commits sees the membership missing at its locked re-check and fails with the non-disclosing not-found response without writing, broadcasting or receipting. Removal waits for in-progress locked writes before committing; no workspace↔diagram lock cycle is introduced. HTTP reads/writes for workspace, diagram, comment, revision and decision routes all authorize from workspace membership, so after commit the removed member gets non-disclosing 404s for workspace/diagram/review links. Existing HTTP definitions were traced before changing locks; no new read/write path was added.
+- **Realtime revocation:** after commit (never on rollback or validation/auth failure), the route asks the single-process in-memory hub to revoke that user across every diagram room in that workspace. The hub records each joined socket's `{userId, workspaceId, diagramId}` association and runs targeted revocation in each diagram's existing serial queue after the commit: only that user's sockets in that workspace (all tabs and all diagram rooms) receive terminal `{type:"error", opId:null, error:{code:"ACCESS_REVOKED", message:"Your access to this workspace was removed."}}` and close code `4403`, and their presence is removed with `participant-left` sent to remaining members. The room is not deleted, and the owner, other members, other rooms and other workspaces stay connected and keep editing. A queued edit rejected on its stale membership re-check leaves the room, but its connection association remains recorded long enough for the same queued revocation to close that socket. A join queued ahead of revocation is evicted after commit; a join after commit fails membership authorization. No other user or workspace is closed.
+- **Terminal editor behavior:** `ACCESS_REVOKED` and close `4403` are classified as terminal access loss, distinct from diagram/workspace deletion (`DELETED`/`4404`). The affected editor stops reconnecting, clears the protected graph, pending edits, property draft and review/preview state, never reports discarded work as `Saved`, and shows a dedicated `Access removed` state (`Your access to this workspace was removed.`) with a working `Back to all workspaces` link to `/workspaces`. The existing deletion state and links are unchanged. Other tabs/sockets for the removed member in that workspace exit the same way; their sockets in another workspace keep working.
+- **UI:** the owner sees one `Remove member` action beside each eligible regular member in the existing Members list; the owner's own row has no action, and regular members see no removal control. `RemoveMemberDialog` names the member, email and workspace, explains that access ends and that past contributions (discussions, revisions and decision notes) stay, defaults focus to `Cancel`, supports Escape/Cancel with focus restoration, blocks duplicate submits and keeps the member listed plus dialog open with an error on failure. On success the initiating owner's member list removes that row in place without reload or refetch and restores focus to a sensible fallback (workspace heading/list control) if the opener is gone.
+- **Already-open non-editor pages:** no workspace-wide realtime list protocol was added. A separate owner or member client already open on the workspace dashboard, workspace detail/member list, or another non-editor page keeps showing stale workspace/member metadata until it refreshes or refetches; its next workspace/diagram/review request returns the non-disclosing 404/403, and old links show the existing unavailable state. Already-open editors in that workspace receive the targeted `ACCESS_REVOKED` treatment above. This matches the documented behavior for deletion/rename metadata.
+- **Review limit:** no built-in subagent spawn tool is available in this runtime, so the lock/HTTP/realtime trace, source review and QA were performed directly by the orchestrator, not by an independent subagent. No browser was opened or operated; browser acceptance remains with the owner.
+
+## Verification actually run
+
+- New API integration `apps/api/test/member-removal.integration.test.ts` passed **8 tests** on disposable PostgreSQL database `parley_member_removal_test_1797716809`: successful removal preserving populated contributions and other-workspace access and allowing re-add; owner-protection/authorization/target-scoping/validation/repeat responses; forced rollback keeping membership and live editor unchanged; targeted multi-room/multi-socket revocation with presence removal and another member/other workspace still active; a locked edit committing before removal then being disconnected; an edit queued behind removal rejected by the locked membership re-check without writing; a join overlapping removal evicted after commit; and re-add fresh access without reviving the old socket or replaying a discarded edit.
+- New web suite `apps/web/src/components/removeMember.test.ts` passed **10 tests**; combined focused web run with existing `workspaceDetail`, `deleteWorkspace`, `deleteDiagram`, `rename` and `api/members` suites passed **6 files / 56 tests** before the full gate. Coverage includes owner-only policy, DELETE 204/error parsing, dialog copy/focus/duplicate/failure/no-reload filter wiring, owner-only row action rendering, `ACCESS_REVOKED`/4403 parsing, terminal editor cleanup (graph/pending/drafts/review state, no reconnect, no false Saved, workspace-list link) and distinction from deletion.
+- Full gate passed on fresh disposable PostgreSQL database `parley_member_removal_full_test_1797717316` (both disposable databases created and dropped; development `parley` and existing `parley_test` untouched): `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm build` (pre-existing >500 kB chunk-size notice only), `pnpm test` **63 files / 871 tests** (baseline 61 files / 853 tests plus 18 new tests), and `git diff --check`. Existing relevant regressions all passed inside that run, including `realtime.integration` (17), `live-editor.integration` (13), `workspace-deletion.integration` (7), `diagram-deletion.integration` (4), `renaming.integration` (8), `workspaces.integration` (15), `liveEditor` (34) and `realtime/client` (26).
+- Not checked: rendered Firefox dialog/editor visuals, real pointer/keyboard/two-profile behavior, and manual browser acceptance. No browser or screenshot was used.
+
+## Numbered Firefox acceptance checklist (four chunks, reusable disposable fixtures)
+
+Prepare disposable data in Firefox; do not touch development fixtures unless intended. Use three signed-in profiles or private windows: **Owner** (`owner@example.test`), **Member** (`member@example.test`, the regular member to remove) and **Collaborator** (`collab@example.test`, a still-authorized regular member).
+
+- **Workspace A** (`Parley A — Review Fixture`, owned by Owner) with Member and Collaborator as regular members. Add diagrams **A1 `Live room and rename`** and **A2 `Delete-target diagram`**, each populated with two connected nodes, a thread with a reply, a named revision and a revision-linked decision. Keep Workspace A alive throughout; **A2 is the only diagram permanent-delete target**. Workspace A is the rename target.
+- **Workspace B** (`Parley B — Other access`, owned by Owner) with Member and Collaborator as members and a populated diagram **B1**. Keep Workspace B alive; it verifies the removed member's other-workspace access.
+- **Workspace C** (`Parley C — Workspace delete target`, owned by Owner) with Collaborator as a member and a populated diagram **C1**. **C is the only workspace permanent-delete target**; do not use C elsewhere. A2 and C are separate targets so permanent deletes never destroy fixtures needed by later checks.
+
+1. **Rename workspace (A):** as Owner open Workspace A and use `Rename workspace`. Confirm the current name is prefilled, empty/invalid input is rejected, Enter saves, Escape/Cancel closes and restores focus, duplicate submits are ignored, and saving the same normalized name is harmless. Rename A and confirm the header/workspace list update without reload and survive refresh. Confirm Member and Collaborator see no rename control, and diagram URLs/IDs and existing review data stay unchanged.
+2. **Rename diagram (A1):** as Owner open A1 and use `Document details` → `Rename diagram`; verify prefill, Enter/Escape/Cancel, focus restoration and duplicate-submit blocking. Rename A1 and confirm the editor title/details and Workspace A diagram list show the new name without reload; URL/ID, graph, comments, revisions and decisions are unchanged. Confirm Member/Collaborator have no rename control and an already-open Collaborator editor shows the old name until reload (documented HTTP-only metadata behavior).
+3. **Set up member-removal live state:** as Member open A1 in two tabs (leave an uncommitted local edit/property draft in one), open A2 in a third tab, and open B1 in another tab; keep Workspace B available. As Collaborator open A1 and A2 editors and keep them open. As Owner open Workspace A detail with Members expanded. Confirm Member appears in People presence on Collaborator's open A1/A2.
+4. **Remove-member UI and dialog:** as Owner confirm `Remove member` appears only next to eligible regular members (not on Owner's own row), and Member/Collaborator profiles see no `Remove member` control anywhere. Open the dialog for Member: confirm it names Member, the member email and Workspace A's current name, and says access ends while past contributions (discussions, revisions, decision notes) stay. Confirm `Cancel` has default focus; test Escape and Cancel return focus without changing anything. Confirm rapid double-click/Enter does not submit twice; if the request is interrupted before success, the dialog stays open with an error and the member stays listed.
+5. **Confirm removal in owner UI and data:** as Owner confirm removal. Verify Owner's member list removes Member in place without reload/refetch; refresh and confirm Member remains absent while Owner and Collaborator remain. Confirm Workspace A's diagrams A1/A2 and their discussions/replies, revisions and decision notes are unchanged with Member's historical attribution, and Workspace B still lists Member as a member. Owner and Collaborator can continue editing A1/A2.
+6. **Removed member's editors and old HTTP links:** watch Member's open A1 tabs (including the unsaved edit) and A2 tab. Confirm they promptly leave editable state, clear graph/pending edits/drafts/review preview, never show `Saved` for discarded work, do not reconnect-loop, show `Access removed`, and offer `Back to all workspaces` linking to `/workspaces`. Confirm Member's presence disappears from Collaborator's People in A1/A2 while Owner and Collaborator stay connected and can edit. In Member's profile, reload old Workspace A, A1 and A2 URLs: they show the non-disclosing unavailable/not-found state with a working workspace-list link. An already-open non-editor Workspace A dashboard/detail tab in Member's profile stays stale until refresh/refetch (documented; no workspace-wide list protocol), then drops/unavailable; actions fail.
+7. **Other-workspace access preserved:** in Member's profile confirm the already-open B1 editor still shows graph/presence and commits edits, and that `/workspaces` still lists Workspace B so Member can open B/B1 anew. Confirm Member remains signed in (account/session preserved) while Workspace A is inaccessible.
+8. **Remove-then-re-add:** as Owner use the existing `Add member` flow on Workspace A with Member's email; confirm the row returns without reload. As Member open Workspace A/A1/A2 in a fresh tab or reload: fresh membership and current snapshot work, the discarded pre-removal edit is absent, and the old removed editor tabs stay terminal/unavailable and never revive/reconnect. Confirm edits from the fresh editor persist and Workspace B remains intact.
+9. **Diagram deletion UI (target A2):** keep Collaborator's A2 editor open (optionally make an uncommitted edit) while Owner opens Workspace A. Confirm only Owner sees the row `Delete diagram` action. Click it for A2: confirm dialog names A2 and says its drawing, discussions, revisions and decision notes are permanently deleted; verify Cancel default focus, Escape/Cancel focus restore, duplicate-submit blocking and (if interrupted) retained row/dialog on failure. Confirm deletion: A2 disappears from Owner's list without reload; A1 and Workspace A survive and remain editable; B1 and Workspace C survive.
+10. **Diagram deletion live and old-link behavior:** Collaborator's open A2 editor leaves editable state, never marks discarded work `Saved`, stops reconnecting and shows `Diagram no longer available` with working workspace/deletion-unavailable navigation links. A1 in Workspace A stays live/editable. Reloading old A2 URLs shows the unavailable state; review links for A2 no longer resolve. Confirm the earlier A1/A2 contribution checks are still visible for A1, and restore any A1 edits.
+11. **Workspace deletion UI and live state (target C, separate):** as Collaborator open C1 editor (leave an uncommitted edit) and keep a second tab on Workspace C detail/dashboard. As Owner open Workspace C detail and confirm Workspace A/B remain untouched. Use `Delete workspace`: verify dialog names C and explains all diagrams and review history are permanently deleted; verify Cancel default focus, Escape/Cancel focus restore, duplicate-submit blocking and retained dialog/workspace on failure if interrupted. Confirm deletion: Owner returns to `/workspaces` without reload, C is absent from dashboard and editor Workspaces navigation, and A/B remain. Collaborator's C1 editor exits to the terminal unavailable state without `Saved`/reconnect and offers a working `Back to all workspaces`; Collaborator's separate Workspace C detail/dashboard tab stays stale until refresh/refetch (documented) then drops/unavailable. Reload old C/C1 URLs and confirm unavailable states; confirm all three accounts/sessions and Workspace A/B data remain intact.
+12. **Final isolation sanity:** after all four chunks, confirm Workspace A (renamed, A1 present, A2 absent) and Workspace B (B1 present) remain usable for Owner/Member/Collaborator as appropriate, A1/B1 live edits converge across profiles, and Workspace C is absent. Only A2 and C were permanently deleted; do not delete Workspace A/B unless intentionally cleaning up after the checklist.
+
+Older unrelated deferred checks remain in [known issues](known-issues.md) and earlier reports; they are intentionally kept separate from this four-chunk checklist.
+
+## Exact changed files
+
+Started from clean `main` at `2c80648`; all listed changes are this session's member-removal work. No mixed pre-existing changes were present. `apps/web/src/pages/workspaceDetail.test.ts` was changed only because the existing `MembersDisclosure` render now supplies the new `workspaceName`, `onRemove` and `onRemoved` props. No `report/`, `.env`, generated `dist/` or ignored files are part of the change.
+
+Modified:
+
+- `apps/api/src/realtime/protocol.ts`
+- `apps/api/src/realtime/rooms.ts`
+- `apps/api/src/realtime/routes.ts`
+- `apps/api/src/workspaces/routes.ts`
+- `apps/api/src/workspaces/service.ts`
+- `apps/web/src/api/members.ts`
+- `apps/web/src/components/MembersSection.tsx`
+- `apps/web/src/diagrams/liveEditor.ts`
+- `apps/web/src/diagrams/livePresentation.ts`
+- `apps/web/src/pages/DiagramEditorPage.tsx`
+- `apps/web/src/pages/WorkspaceDetailPage.tsx`
+- `apps/web/src/pages/workspaceDetail.test.ts`
+- `apps/web/src/realtime/client.ts`
+- `apps/web/src/realtime/messages.ts`
+- `apps/web/src/realtime/reconnect.ts`
+- `apps/web/src/workspaces/WorkspaceContext.tsx`
+- `apps/web/src/workspaces/presentation.ts`
+- `packages/shared/src/index.ts`
+- `docs/architecture/api-contracts.md`
+- `docs/architecture/backend-architecture.md`
+- `docs/architecture/database-model.md`
+- `docs/architecture/realtime-protocol.md`
+- `docs/decisions/realtime-synchronization.md`
+- `docs/decisions/workspace-access.md`
+- `docs/handover/development-handover.md`
+- `docs/handover/known-issues.md`
+- `docs/handover/latest-session-report.md`
+- `docs/handover/project-status.md`
+
+New:
+
+- `apps/api/test/member-removal.integration.test.ts`
+- `apps/web/src/components/RemoveMemberDialog.tsx`
+- `apps/web/src/components/removeMember.test.ts`
+
+## Git handoff for owner (not run)
+
+Review `git status` first; stage only the intended paths above, then commit and push. These commands were not run by the agent.
+
+```bash
+git add \
+  apps/api/src/realtime/protocol.ts \
+  apps/api/src/realtime/rooms.ts \
+  apps/api/src/realtime/routes.ts \
+  apps/api/src/workspaces/routes.ts \
+  apps/api/src/workspaces/service.ts \
+  apps/api/test/member-removal.integration.test.ts \
+  apps/web/src/api/members.ts \
+  apps/web/src/components/MembersSection.tsx \
+  apps/web/src/components/RemoveMemberDialog.tsx \
+  apps/web/src/components/removeMember.test.ts \
+  apps/web/src/diagrams/liveEditor.ts \
+  apps/web/src/diagrams/livePresentation.ts \
+  apps/web/src/pages/DiagramEditorPage.tsx \
+  apps/web/src/pages/WorkspaceDetailPage.tsx \
+  apps/web/src/pages/workspaceDetail.test.ts \
+  apps/web/src/realtime/client.ts \
+  apps/web/src/realtime/messages.ts \
+  apps/web/src/realtime/reconnect.ts \
+  apps/web/src/workspaces/WorkspaceContext.tsx \
+  apps/web/src/workspaces/presentation.ts \
+  packages/shared/src/index.ts \
+  docs/architecture/api-contracts.md \
+  docs/architecture/backend-architecture.md \
+  docs/architecture/database-model.md \
+  docs/architecture/realtime-protocol.md \
+  docs/decisions/realtime-synchronization.md \
+  docs/decisions/workspace-access.md \
+  docs/handover/development-handover.md \
+  docs/handover/known-issues.md \
+  docs/handover/latest-session-report.md \
+  docs/handover/project-status.md
+
+git commit -m "Allow workspace owners to remove workspace members" -m "Remove only the membership record, revoke that member's live workspace sockets after commit, clear their protected editor state, and preserve contributions, attribution and other-workspace access."
+git push origin main
+```
+
+---
+
 # Permanent workspace deletion
 
 Status `IMPLEMENTED_AWAITING_USER_VERIFICATION`. This session started with a clean `main` at `a4537b5`, which already contains the workspace/diagram renaming and diagram deletion work; both were preserved untouched. This slice adds permanent workspace deletion only. No individual member removal, ownership transfer, trash/restore or `report/` files were changed.

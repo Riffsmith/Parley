@@ -93,11 +93,16 @@ export type RealtimeUnavailableReason =
   | "connection-closed"
   | "join-failed"
   | "session-unavailable"
-  | "diagram-deleted";
+  | "diagram-deleted"
+  | "access-revoked";
 
 // Mirrors REALTIME_DIAGRAM_DELETED_CLOSE_CODE in the API protocol. The close
 // code is a fallback for clients whose DELETED error frame was not received.
 const DIAGRAM_DELETED_CLOSE_CODE = 4404;
+
+// Mirrors REALTIME_ACCESS_REVOKED_CLOSE_CODE in the API protocol. The close
+// code is a fallback for clients whose ACCESS_REVOKED error frame was lost.
+const ACCESS_REVOKED_CLOSE_CODE = 4403;
 
 export type RealtimeResyncReason =
   | "version-gap"
@@ -1117,6 +1122,25 @@ export class DiagramRealtimeClient {
       return;
     }
 
+    if (code === "ACCESS_REVOKED" && message.opId === null) {
+      // Workspace membership was removed. This is terminal for the affected
+      // editor: drop pending edits and protected graph state, stop retrying,
+      // and keep the failure distinct from diagram or workspace deletion.
+      this.cancelRetryTimer();
+      this.retryAttempt = 0;
+      this.rejectAllPending(code, text, false);
+      this.confirmed = null;
+      this.setState({
+        status: "unavailable",
+        reason: "access-revoked",
+        code,
+        message:
+          text.length > 0 ? text : "Your access to this workspace was removed.",
+        closeCode: null,
+      });
+      return;
+    }
+
     if (code === "UNAUTHENTICATED") {
       if (message.opId !== null) {
         this.rejectOperation(message.opId, code, text, false);
@@ -1223,6 +1247,24 @@ export class DiagramRealtimeClient {
         reason: "diagram-deleted",
         code: "DELETED",
         message: "Diagram no longer available.",
+        closeCode: info.code,
+      });
+      return;
+    }
+    if (info.code === ACCESS_REVOKED_CLOSE_CODE) {
+      this.cancelRetryTimer();
+      this.retryAttempt = 0;
+      this.rejectAllPending(
+        "ACCESS_REVOKED",
+        "Your access to this workspace was removed.",
+        false,
+      );
+      this.confirmed = null;
+      this.setState({
+        status: "unavailable",
+        reason: "access-revoked",
+        code: "ACCESS_REVOKED",
+        message: "Your access to this workspace was removed.",
         closeCode: info.code,
       });
       return;

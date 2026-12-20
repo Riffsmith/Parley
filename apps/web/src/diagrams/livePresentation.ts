@@ -97,6 +97,16 @@ export function describeLiveStatus(
           action: null,
         };
       }
+      if (snapshot.unavailableReason === "access-revoked") {
+        return {
+          kind: "unavailable",
+          text: "Access removed",
+          tone: "danger",
+          detail:
+            "You no longer have access to this workspace. Return to your workspaces to continue.",
+          action: null,
+        };
+      }
       if (
         snapshot.unavailableReason === "join-failed" &&
         snapshot.unavailableCode === "NOT_FOUND"

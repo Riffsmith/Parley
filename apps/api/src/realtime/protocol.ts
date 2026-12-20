@@ -15,6 +15,11 @@ export const REALTIME_SESSION_CLOSE_CODE = 4401;
 // treat this close as terminal so they never reconnect to a missing diagram.
 export const REALTIME_DIAGRAM_DELETED_CLOSE_CODE = 4404;
 
+// WebSocket close code sent when a workspace member's membership is removed.
+// The diagram may still exist for others, so clients distinguish this terminal
+// access loss from deletion and never reconnect from the affected editor.
+export const REALTIME_ACCESS_REVOKED_CLOSE_CODE = 4403;
+
 export type ParsedClientMessage =
   | { type: "join"; workspaceId: string; diagramId: string }
   | { type: "leave" }

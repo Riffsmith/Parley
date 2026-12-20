@@ -126,7 +126,8 @@ export function isTransientRealtimeFailure(failure: {
 }): boolean {
   if (
     failure.reason === "session-unavailable" ||
-    failure.reason === "diagram-deleted"
+    failure.reason === "diagram-deleted" ||
+    failure.reason === "access-revoked"
   ) {
     return false;
   }
@@ -137,6 +138,7 @@ export function isTransientRealtimeFailure(failure: {
     return (
       failure.closeCode !== 4401 &&
       failure.closeCode !== 4404 &&
+      failure.closeCode !== 4403 &&
       failure.closeCode !== 1008 &&
       failure.closeCode !== 1009
     );

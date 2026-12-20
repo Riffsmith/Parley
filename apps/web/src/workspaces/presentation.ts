@@ -60,6 +60,17 @@ export function canDeleteWorkspace(role: WorkspaceRole): boolean {
   return role === "owner";
 }
 
+/**
+ * Only the owner can remove a regular member. The owner row is never eligible,
+ * and a regular member sees no management action anywhere in the list.
+ */
+export function canRemoveWorkspaceMember(
+  actorRole: WorkspaceRole,
+  targetRole: WorkspaceRole,
+): boolean {
+  return actorRole === "owner" && targetRole === "member";
+}
+
 /** Retry is only meaningful for transport failures and server errors. */
 export function isRetryableError(error: ApiError): boolean {
   return error.status === 0 || error.status >= 500;

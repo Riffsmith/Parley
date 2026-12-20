@@ -525,6 +525,7 @@ export type RealtimeErrorCode =
   | "NOT_FOUND"
   | "CONFLICT"
   | "DELETED"
+  | "ACCESS_REVOKED"
   | "UNAUTHENTICATED"
   | "INTERNAL_ERROR";
 

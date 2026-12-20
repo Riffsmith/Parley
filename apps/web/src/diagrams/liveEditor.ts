@@ -28,6 +28,7 @@ export type LiveEditorErrorKind =
   | "invalid"
   | "denied"
   | "deleted"
+  | "access"
   | "uncertain"
   | "connection"
   | "session"
@@ -509,6 +510,14 @@ export class LiveDiagramEditor {
           code: state.code ?? "DELETED",
           message: "Diagram no longer available.",
         };
+      } else if (state.reason === "access-revoked") {
+        this.clearLocalDrafts();
+        this.error = {
+          kind: "access",
+          code: state.code ?? "ACCESS_REVOKED",
+          message:
+            state.message || "Your access to this workspace was removed.",
+        };
       } else if (state.reason === "join-failed") {
         if (state.code === "NOT_FOUND") {
           this.clearLocalDrafts();
@@ -619,6 +628,20 @@ export class LiveDiagramEditor {
         kind: "deleted",
         code,
         message: "Diagram no longer available.",
+      };
+      this.emit();
+      return;
+    }
+
+    if (code === "ACCESS_REVOKED") {
+      // Workspace access was revoked before this edit committed. Discard the
+      // inaccessible graph and pending edits, and never report them as saved.
+      this.clearLocalDrafts();
+      this.saved = false;
+      this.error = {
+        kind: "access",
+        code,
+        message: message || "Your access to this workspace was removed.",
       };
       this.emit();
       return;

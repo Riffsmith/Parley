@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import type {
   WorkspaceMember,
   WorkspaceRole,
@@ -28,6 +28,20 @@ export class AlreadyMemberError extends Error {
   constructor() {
     super("User is already a member of this workspace");
     this.name = "AlreadyMemberError";
+  }
+}
+
+export class CannotRemoveWorkspaceOwnerError extends Error {
+  constructor() {
+    super("The workspace owner cannot be removed");
+    this.name = "CannotRemoveWorkspaceOwnerError";
+  }
+}
+
+export class WorkspaceMemberNotFoundError extends Error {
+  constructor() {
+    super("Workspace member not found");
+    this.name = "WorkspaceMemberNotFoundError";
   }
 }
 
@@ -186,6 +200,69 @@ export async function deleteWorkspace(
       .from(diagrams)
       .where(eq(diagrams.workspaceId, workspaceId));
     await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    return diagramRows.map((row) => row.id);
+  });
+}
+
+/**
+ * Owner-only removal of one regular member's workspace membership. Only the
+ * membership row is deleted: the user account, sessions, workspace, diagrams
+ * and all review records and attributions stay intact, and memberships in
+ * other workspaces are untouched. Returns the workspace's diagram ids so the
+ * caller can revoke that member's live sockets only after commit.
+ *
+ * Concurrency ordering: the transaction locks the workspace row FOR UPDATE
+ * first, then every diagram row in id order FOR UPDATE. Workspace deletion
+ * takes the same workspace lock before cascading diagrams; diagram creation
+ * share-locks the workspace row; graph writes, comments, revisions and
+ * decisions lock their diagram row and re-check membership after acquiring
+ * it. An edit that holds the diagram lock first commits before this removal;
+ * an edit that wakes after removal commits sees the deleted membership in its
+ * locked re-check and is rejected. No diagram-to-workspace lock cycle exists.
+ */
+export async function removeWorkspaceMember(
+  database: Database,
+  workspaceId: string,
+  actingUserId: string,
+  targetUserId: string,
+): Promise<string[]> {
+  return database.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ id: workspaces.id, ownerId: workspaces.ownerId })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for("update");
+    if (!locked) {
+      throw new WorkspaceNotFoundError();
+    }
+    const access = await findWorkspaceAccess(tx, workspaceId, actingUserId);
+    if (!access) {
+      throw new WorkspaceNotFoundError();
+    }
+    if (access.role !== "owner") {
+      throw new ForbiddenWorkspaceActionError();
+    }
+    if (targetUserId === locked.ownerId) {
+      throw new CannotRemoveWorkspaceOwnerError();
+    }
+    const diagramRows = await tx
+      .select({ id: diagrams.id })
+      .from(diagrams)
+      .where(eq(diagrams.workspaceId, workspaceId))
+      .orderBy(asc(diagrams.id))
+      .for("update");
+    const removed = await tx
+      .delete(workspaceMemberships)
+      .where(
+        and(
+          eq(workspaceMemberships.workspaceId, workspaceId),
+          eq(workspaceMemberships.userId, targetUserId),
+        ),
+      )
+      .returning({ userId: workspaceMemberships.userId });
+    if (removed.length === 0) {
+      throw new WorkspaceMemberNotFoundError();
+    }
     return diagramRows.map((row) => row.id);
   });
 }
